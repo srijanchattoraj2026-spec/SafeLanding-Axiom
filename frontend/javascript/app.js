@@ -1,3 +1,5 @@
+const API_BASE_URL = "http://localhost:8000";
+
 const screens = {
   setup: document.getElementById("screen-setup"),
   camera: document.getElementById("screen-camera"),
@@ -23,7 +25,6 @@ let isRecording = false;
 let isSendingFrame = false;
 let latestLandmarks = null;
 
-// MediaRecorder state for saving video WITH skeleton overlay
 let mediaRecorder = null;
 let recordedChunks = [];
 let recordedVideoUrl = null;
@@ -51,8 +52,27 @@ function showScreen(name) {
   screens[name].classList.remove("hidden");
 }
 
-function speakCue(text) {
+async function speakCue(text, useElevenLabs = false) {
   captionEl.textContent = `"${text}"`;
+
+  if (useElevenLabs) {
+    try {
+      const res = await fetch(`${API_BASE_URL}/tts`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text, language: langSelect.value }),
+      });
+      const data = await res.json();
+      if (data.audio_base64) {
+        const audio = new Audio(`data:audio/mpeg;base64,${data.audio_base64}`);
+        audio.play();
+        return;
+      }
+    } catch (_) {
+      // Fallback to native browser speech synthesis
+    }
+  }
+
   if ("speechSynthesis" in window) {
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
@@ -70,7 +90,6 @@ function calculateAngle(a, b, c) {
   return angle;
 }
 
-// Receive pose landmarks asynchronously without blocking the 60fps render loop
 function onPoseResults(results) {
   isSendingFrame = false;
   latestLandmarks = results.poseLandmarks || null;
@@ -118,7 +137,6 @@ function onPoseResults(results) {
   }
 }
 
-// High-FPS Composite Render Loop: Draws native 4K/HD video + glowing skeleton onto canvas
 function renderCompositeLoop() {
   if (!isRecording) return;
 
@@ -134,14 +152,11 @@ function renderCompositeLoop() {
 
     const ctx = canvasEl.getContext("2d");
     ctx.save();
-    // Mirror horizontally for natural front-camera feel
     ctx.translate(vw, 0);
     ctx.scale(-1, 1);
 
-    // 1. Draw crisp full-resolution video frame
     ctx.drawImage(webcamEl, 0, 0, vw, vh);
 
-    // 2. Draw glowing biomechanical skeleton directly onto the video frame
     if (latestLandmarks) {
       const lineScale = Math.max(3, Math.round(vw / 320));
       const dotScale = Math.max(5, Math.round(vw / 220));
@@ -159,7 +174,6 @@ function renderCompositeLoop() {
     }
     ctx.restore();
 
-    // Send frame to MediaPipe without stalling the 60fps canvas draw loop
     if (pose && !isSendingFrame && webcamEl.readyState >= 2) {
       isSendingFrame = true;
       pose.send({ image: webcamEl }).catch(() => {
@@ -178,7 +192,6 @@ function startCanvasRecording() {
     recordedVideoUrl = null;
   }
 
-  // Capture the composite canvas (video + skeleton) at 30/60fps
   const canvasStream = canvasEl.captureStream(30);
   const mimeTypes = [
     "video/webm;codecs=vp9",
@@ -213,7 +226,6 @@ async function startCamera() {
       pose = new Pose({
         locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/pose/${file}`,
       });
-      // modelComplexity: 0 gives ultra-fast 60fps tracking even on 4K/1080p video
       pose.setOptions({
         modelComplexity: 0,
         smoothLandmarks: true,
@@ -223,7 +235,6 @@ async function startCamera() {
       pose.onResults(onPoseResults);
     }
 
-    // Request highest native camera resolution (4K ideal, gracefully scales to 1080p/720p)
     rawStream = await navigator.mediaDevices.getUserMedia({
       video: {
         facingMode: "user",
@@ -293,6 +304,23 @@ function stopCameraAndRecording() {
   });
 }
 
+function styleRiskBadge(badgeEl, riskLevel) {
+  badgeEl.textContent = riskLevel;
+  if (riskLevel === "HIGH RISK") {
+    badgeEl.style.background = "rgba(239, 68, 68, 0.15)";
+    badgeEl.style.color = "#ef4444";
+    badgeEl.style.borderColor = "rgba(239, 68, 68, 0.4)";
+  } else if (riskLevel === "MODERATE RISK") {
+    badgeEl.style.background = "rgba(245, 158, 11, 0.15)";
+    badgeEl.style.color = "#f59e0b";
+    badgeEl.style.borderColor = "rgba(245, 158, 11, 0.4)";
+  } else {
+    badgeEl.style.background = "rgba(34, 197, 94, 0.15)";
+    badgeEl.style.color = "#22c55e";
+    badgeEl.style.borderColor = "rgba(34, 197, 94, 0.4)";
+  }
+}
+
 async function generateReport(useLiveMetrics) {
   await stopCameraAndRecording();
 
@@ -304,7 +332,6 @@ async function generateReport(useLiveMetrics) {
   };
   document.getElementById("result-movement-label").textContent = titles[movement];
 
-  // Show recorded composite video with skeleton if captured
   const replayContainer = document.getElementById("recording-container");
   const playbackEl = document.getElementById("recorded-playback");
   const downloadBtn = document.getElementById("btn-download-video");
@@ -320,7 +347,7 @@ async function generateReport(useLiveMetrics) {
   let kneeAngle, leftPct, rightPct, flexionAngle;
 
   if (useLiveMetrics && sessionStats.framesTracked > 12) {
-    kneeAngle = sessionStats.maxValgusDeviation.toFixed(1);
+    kneeAngle = parseFloat(sessionStats.maxValgusDeviation.toFixed(1));
     flexionAngle = Math.round(sessionStats.minKneeFlexion);
 
     const totalY = sessionStats.leftHipDropSum + sessionStats.rightHipDropSum;
@@ -328,61 +355,74 @@ async function generateReport(useLiveMetrics) {
     leftPct = Math.min(65, Math.max(35, Math.round(50 + rawDiff * 8)));
     rightPct = 100 - leftPct;
   } else {
-    kneeAngle = movement === "jump" ? "16.8" : "14.2";
+    kneeAngle = movement === "jump" ? 16.8 : 14.2;
     leftPct = 55;
     rightPct = 45;
     flexionAngle = movement === "jump" ? 152 : 138;
   }
 
-  const numericKnee = parseFloat(kneeAngle);
+  document.getElementById("metric-knee").textContent = `${kneeAngle}°`;
+  document.getElementById("metric-balance").textContent = `${leftPct}% / ${rightPct}%`;
+  document.getElementById("metric-stiffness").textContent = `${flexionAngle}° Flex`;
+
   const badgeEl = document.getElementById("risk-badge");
 
-  if (numericKnee >= 18 || Math.abs(leftPct - rightPct) >= 16) {
-    badgeEl.textContent = "HIGH RISK";
-    badgeEl.style.background = "rgba(239, 68, 68, 0.15)";
-    badgeEl.style.color = "#ef4444";
-    badgeEl.style.borderColor = "rgba(239, 68, 68, 0.4)";
-  } else if (numericKnee >= 10 || Math.abs(leftPct - rightPct) >= 8) {
-    badgeEl.textContent = "MODERATE RISK";
-    badgeEl.style.background = "rgba(245, 158, 11, 0.15)";
-    badgeEl.style.color = "#f59e0b";
-    badgeEl.style.borderColor = "rgba(245, 158, 11, 0.4)";
-  } else {
-    badgeEl.textContent = "LOW RISK";
-    badgeEl.style.background = "rgba(34, 197, 94, 0.15)";
-    badgeEl.style.color = "#22c55e";
-    badgeEl.style.borderColor = "rgba(34, 197, 94, 0.4)";
+  // Send measured angles to FastAPI backend (POST /analyze)
+  try {
+    const response = await fetch(`${API_BASE_URL}/analyze`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        movement,
+        valgus_angle: kneeAngle,
+        left_pct: leftPct,
+        right_pct: rightPct,
+        knee_flexion: flexionAngle,
+        language: langSelect.value,
+      }),
+    });
+
+    if (!response.ok) throw new Error("Backend returned non-200");
+    const report = await response.json();
+
+    styleRiskBadge(badgeEl, report.risk_level);
+    document.getElementById("metric-knee-note").textContent = report.knee_note;
+    document.getElementById("metric-balance-note").textContent = report.balance_note;
+    document.getElementById("metric-stiffness-note").textContent = report.stiffness_note;
+    document.getElementById("advice-text").textContent = report.advice;
+    document.getElementById("exercise-list").innerHTML = report.exercises
+      .map((ex) => `<li>${ex}</li>`)
+      .join("");
+  } catch (err) {
+    // Offline local fallback if FastAPI isn't started yet
+    const fallbackRisk =
+      kneeAngle >= 18 || Math.abs(leftPct - rightPct) >= 16
+        ? "HIGH RISK"
+        : kneeAngle >= 10 || Math.abs(leftPct - rightPct) >= 8
+        ? "MODERATE RISK"
+        : "LOW RISK";
+
+    styleRiskBadge(badgeEl, fallbackRisk);
+    document.getElementById("metric-knee-note").textContent =
+      kneeAngle >= 12 ? "Inward knee drift detected during bend" : "Good knee-over-toe tracking";
+    document.getElementById("metric-balance-note").textContent =
+      Math.abs(leftPct - rightPct) >= 8
+        ? `${Math.abs(leftPct - rightPct)}% side-to-side asymmetry`
+        : "Balanced left/right load distribution";
+    document.getElementById("metric-stiffness-note").textContent =
+      flexionAngle > 145
+        ? "Stiff landing — bend knees deeper to absorb shock"
+        : "Healthy hip and knee shock absorption";
+    document.getElementById("advice-text").textContent =
+      `Your peak knee cave-in reached ${kneeAngle}° with a ${leftPct}/${rightPct} balance split. Strengthening hip abductors and practicing controlled knee alignment will reduce strain over the next 2 weeks.`;
+    document.getElementById("exercise-list").innerHTML = [
+      "Glute Bridges — 3 sets × 12 reps (keep knees aligned with toes)",
+      "Slow Eccentric Squats — 3 sets × 8 reps (3-second controlled descent)",
+      "Single-Leg Balance Hold — 3 sets × 30 seconds per leg",
+    ]
+      .map((ex) => `<li>${ex}</li>`)
+      .join("");
   }
-
-  document.getElementById("metric-knee").textContent = `${kneeAngle}°`;
-  document.getElementById("metric-knee-note").textContent =
-    numericKnee >= 12 ? "Inward knee drift detected during bend" : "Good knee-over-toe tracking";
-
-  document.getElementById("metric-balance").textContent = `${leftPct}% / ${rightPct}%`;
-  document.getElementById("metric-balance-note").textContent =
-    Math.abs(leftPct - rightPct) >= 8
-      ? `${Math.abs(leftPct - rightPct)}% side-to-side asymmetry`
-      : "Balanced left/right load distribution";
-
-  document.getElementById("metric-stiffness").textContent = `${flexionAngle}° Flex`;
-  document.getElementById("metric-stiffness-note").textContent =
-    flexionAngle > 145
-      ? "Stiff landing — bend knees deeper to absorb shock"
-      : "Healthy hip and knee shock absorption";
-
-  document.getElementById("advice-text").textContent =
-    numericKnee >= 12
-      ? `Your peak knee cave-in reached ${kneeAngle}° with a ${leftPct}/${rightPct} balance split. Strengthening hip abductors and practicing controlled knee alignment will reduce ACL and patellar strain.`
-      : `Solid overall alignment (${kneeAngle}° deviation, ${leftPct}/${rightPct} balance). Keep building single-leg stability and soft landing mechanics over the next 2 weeks.`;
-
-  const exercises = [
-    "Glute Bridges — 3 sets × 12 reps (keep knees aligned with toes)",
-    "Slow Eccentric Squats — 3 sets × 8 reps (3-second controlled descent)",
-    "Single-Leg Balance Hold — 3 sets × 30 seconds per leg",
-  ];
-  document.getElementById("exercise-list").innerHTML = exercises
-    .map((ex) => `<li>${ex}</li>`)
-    .join("");
 
   showScreen("results");
 }
@@ -398,7 +438,7 @@ document.getElementById("btn-cancel-camera").addEventListener("click", async () 
 });
 
 document.getElementById("btn-speak-result").addEventListener("click", () => {
-  speakCue(document.getElementById("advice-text").textContent);
+  speakCue(document.getElementById("advice-text").textContent, true);
 });
 
 document.getElementById("btn-retest").addEventListener("click", () => {
