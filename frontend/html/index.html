@@ -3,7 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SafeLanding · Catching Injuries Before They Happen</title>
+  <title>SafeLanding · AI Biomechanical Movement Screening</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="../css/style.css" />
   <!-- MediaPipe Pose & Drawing Utilities -->
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
@@ -11,118 +14,188 @@
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose/pose.js" crossorigin="anonymous"></script>
 </head>
 <body>
+  <div class="ambient-glow"></div>
+
   <header class="topbar">
     <div class="brand">
-      <span class="pulse-dot"></span>
-      <h1>SafeLanding</h1>
+      <div class="logo-mark">
+        <span class="pulse-dot"></span>
+      </div>
+      <div>
+        <h1>SafeLanding</h1>
+        <span class="brand-sub">BY TEAM AXIOM</span>
+      </div>
     </div>
-    <span class="privacy-badge">🔒 On-Device Video · 0 Uploads</span>
+    <div class="header-badges">
+      <span id="res-badge" class="tech-badge">4K / 60FPS READY</span>
+      <span class="privacy-badge">🔒 On-Device · 0 Uploads</span>
+    </div>
   </header>
 
   <main class="container">
     <!-- SCREEN 1: SETUP & MOVEMENT SELECTION -->
-    <section id="screen-setup" class="card active">
-      <p class="eyebrow">TEAM AXIOM · MOVEMENT SCREENING</p>
-      <h2>Check your form in under 2 minutes</h2>
+    <section id="screen-setup" class="card glass active">
+      <div class="hero-tag">TRACK 04 · PREVENTIVE SPORTS BIOMECHANICS</div>
+      <h2>Catch risky movement before it becomes an injury.</h2>
       <p class="subtitle">
-        Prop your phone <strong>2 to 3 meters</strong> away so your full body is visible. Voice cues will guide your movement.
+        Prop your device <strong>2 to 3 meters</strong> away in landscape or portrait. Our on-device AI tracks 33 body landmarks in high definition and records an annotated skeleton replay.
       </p>
 
-      <div class="form-group">
-        <label for="movement-select">1. Choose Movement Test</label>
-        <select id="movement-select">
-          <option value="squat">Bodyweight Squat (3 Reps)</option>
-          <option value="jump">Drop Jump Landing (2 Reps)</option>
-          <option value="single-leg">Single-Leg Squat (Each Leg)</option>
-        </select>
+      <div class="grid-2col">
+        <div class="form-group">
+          <label for="movement-select">1. Movement Protocol</label>
+          <select id="movement-select">
+            <option value="squat">Bodyweight Squat (3 Reps)</option>
+            <option value="jump">Drop Jump Landing (2 Reps)</option>
+            <option value="single-leg">Single-Leg Squat (Each Leg)</option>
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label for="lang-select">2. Voice Coach Language</label>
+          <select id="lang-select">
+            <option value="en-IN">English (India)</option>
+            <option value="hi-IN">हिन्दी (Hindi)</option>
+            <option value="ta-IN">தமிழ் (Tamil)</option>
+          </select>
+        </div>
       </div>
 
-      <div class="form-group">
-        <label for="lang-select">2. Voice Guidance Language</label>
-        <select id="lang-select">
-          <option value="en-IN">English</option>
-          <option value="hi-IN">हिन्दी (Hindi)</option>
-          <option value="ta-IN">தமிழ் (Tamil)</option>
-        </select>
+      <div class="feature-pills">
+        <div class="pill-item">
+          <span class="pill-icon">🎯</span>
+          <div>
+            <strong>33-Point Live Skeleton</strong>
+            <small>Sub-frame knee & hip angle math</small>
+          </div>
+        </div>
+        <div class="pill-item">
+          <span class="pill-icon">🎥</span>
+          <div>
+            <strong>HD Skeleton Recording</strong>
+            <small>Download video with pose overlay</small>
+          </div>
+        </div>
+        <div class="pill-item">
+          <span class="pill-icon">🗣️</span>
+          <div>
+            <strong>Real-Time Audio Cues</strong>
+            <small>Hands-free coaching at 3m distance</small>
+          </div>
+        </div>
       </div>
 
-      <div class="checklist-box">
-        <p>✓ Full body head-to-toe in frame</p>
-        <p>✓ Bright lighting & clear floor space</p>
-        <p>✓ Video stays strictly on your device</p>
+      <div class="action-stack">
+        <button id="btn-start-camera" class="btn primary">
+          <span>Start High-Definition AI Screening</span>
+          <span class="arrow">→</span>
+        </button>
+        <button id="btn-demo-mode" class="btn secondary">
+          Preview Sample Report (No Camera)
+        </button>
       </div>
-
-      <button id="btn-start-camera" class="btn primary">Start Live AI Camera Screening</button>
-      <button id="btn-demo-mode" class="btn secondary">Run Instant Demo Scan (No Camera Needed)</button>
     </section>
 
-    <!-- SCREEN 2: LIVE CAMERA & POSE TRACKING -->
-    <section id="screen-camera" class="card hidden">
+    <!-- SCREEN 2: LIVE CAMERA & COMPOSITE SKELETON RECORDING -->
+    <section id="screen-camera" class="card glass hidden">
       <div class="camera-header">
-        <span id="live-status" class="status-pill">● Loading AI Model...</span>
-        <span id="timer-display" class="timer">00:08</span>
+        <div class="status-group">
+          <span id="live-status" class="status-pill">● Initializing Camera...</span>
+          <span id="stream-resolution" class="mono-tag">-- × --</span>
+        </div>
+        <div class="rec-group">
+          <span class="rec-dot"></span>
+          <span id="timer-display" class="timer">00:10</span>
+        </div>
       </div>
 
       <div class="video-wrapper">
-        <video id="webcam" autoplay playsinline muted></video>
+        <!-- Hidden raw video element; composite canvas renders crisp video + skeleton -->
+        <video id="webcam" autoplay playsinline muted class="hidden-video"></video>
         <canvas id="pose-overlay"></canvas>
+
+        <!-- Live Floating Telemetry HUD -->
+        <div class="hud-telemetry">
+          <div class="hud-chip">
+            <span>VALGUS</span>
+            <strong id="hud-valgus">0.0°</strong>
+          </div>
+          <div class="hud-chip">
+            <span>KNEE FLEX</span>
+            <strong id="hud-flex">180°</strong>
+          </div>
+        </div>
+
         <div id="voice-caption" class="caption-banner">
-          "Initializing MediaPipe 33-point tracker..."
+          "Position your full body inside the frame..."
         </div>
       </div>
 
       <div class="camera-controls">
-        <button id="btn-capture-analysis" class="btn primary">Finish & Analyze Measured Angles</button>
-        <button id="btn-cancel-camera" class="btn ghost">Back</button>
+        <button id="btn-capture-analysis" class="btn primary">
+          Stop Recording & Generate Report
+        </button>
+        <button id="btn-cancel-camera" class="btn ghost">Cancel & Return</button>
       </div>
     </section>
 
-    <!-- SCREEN 3: BIOMECHANICAL RISK REPORT & 2-WEEK PLAN -->
-    <section id="screen-results" class="card hidden">
+    <!-- SCREEN 3: BIOMECHANICAL RISK REPORT, VIDEO REPLAY & 2-WEEK PLAN -->
+    <section id="screen-results" class="card glass hidden">
       <div class="result-header">
         <div>
           <p class="eyebrow" id="result-movement-label">BODYWEIGHT SQUAT REPORT</p>
-          <h2>Movement Risk Summary</h2>
+          <h2>Biomechanical Risk Analysis</h2>
         </div>
         <span id="risk-badge" class="risk-badge moderate">MODERATE RISK</span>
+      </div>
+
+      <!-- Recorded Skeleton Video Replay Box -->
+      <div id="recording-container" class="replay-box hidden">
+        <div class="replay-header">
+          <span>🎬 Annotated Skeleton Recording</span>
+          <a id="btn-download-video" class="btn download-btn" download="SafeLanding_Skeleton_Analysis.webm">
+            ⬇ Download Video
+          </a>
+        </div>
+        <video id="recorded-playback" controls playsinline loop></video>
       </div>
 
       <div class="metrics-grid">
         <div class="metric-card">
           <span class="metric-label">Peak Knee Cave-In</span>
           <strong id="metric-knee" class="metric-value">--°</strong>
-          <small id="metric-knee-note">Measured hip-knee-ankle alignment</small>
+          <small id="metric-knee-note">Hip-knee-ankle valgus drift</small>
         </div>
         <div class="metric-card">
           <span class="metric-label">Left / Right Balance</span>
           <strong id="metric-balance" class="metric-value">--% / --%</strong>
-          <small id="metric-balance-note">Hip & knee load symmetry</small>
+          <small id="metric-balance-note">Bilateral load symmetry</small>
         </div>
         <div class="metric-card">
           <span class="metric-label">Min Knee Flexion</span>
           <strong id="metric-stiffness" class="metric-value">--°</strong>
-          <small id="metric-stiffness-note">Lowest squat/landing bend angle</small>
+          <small id="metric-stiffness-note">Lowest bend / landing depth</small>
         </div>
       </div>
 
       <div class="advice-box">
         <div class="advice-header">
-          <h3>Plain-Words Feedback</h3>
-          <button id="btn-speak-result" class="btn small">🔊 Listen</button>
+          <h3>Coach Assessment</h3>
+          <button id="btn-speak-result" class="btn small">🔊 Read Aloud</button>
         </div>
         <p id="advice-text"></p>
       </div>
 
       <div class="plan-box">
-        <h3>Your 2-Week Corrective Plan (10 Mins / Day)</h3>
+        <h3>Your 2-Week Corrective Protocol (10 Mins / Day)</h3>
         <ul id="exercise-list" class="exercise-list"></ul>
       </div>
 
       <div class="disclaimer-box">
-        <strong>Medical Disclaimer:</strong> SafeLanding is a movement screen, not a medical diagnosis. If you feel joint pain or receive a High-Risk flag, consult a qualified physiotherapist.
+        <strong>Safety & Privacy Note:</strong> Video processing and recording occur 100% locally in your browser. SafeLanding is a biomechanical screen, not a medical diagnosis—consult a physiotherapist if you experience pain or receive a High-Risk flag.
       </div>
 
-      <button id="btn-retest" class="btn primary">Screen Another Movement</button>
+      <button id="btn-retest" class="btn primary">Run Another Screening</button>
     </section>
   </main>
 
