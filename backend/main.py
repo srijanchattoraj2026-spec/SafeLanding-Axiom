@@ -196,3 +196,5 @@ async def synthesize_voice(req: TTSRequest):
         print("ElevenLabs fallback triggered:", e)
 
     return {"audio_base64": None, "fallback": True}
+from history import router as history_router
+app.include_router(history_router)
