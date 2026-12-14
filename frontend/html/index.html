@@ -5,6 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>SafeLanding · Catching Injuries Before They Happen</title>
   <link rel="stylesheet" href="../css/style.css" />
+  <!-- MediaPipe Pose & Drawing Utilities -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose/pose.js" crossorigin="anonymous"></script>
 </head>
 <body>
   <header class="topbar">
@@ -48,27 +52,27 @@
         <p>✓ Video stays strictly on your device</p>
       </div>
 
-      <button id="btn-start-camera" class="btn primary">Start Camera Screening</button>
+      <button id="btn-start-camera" class="btn primary">Start Live AI Camera Screening</button>
       <button id="btn-demo-mode" class="btn secondary">Run Instant Demo Scan (No Camera Needed)</button>
     </section>
 
     <!-- SCREEN 2: LIVE CAMERA & POSE TRACKING -->
     <section id="screen-camera" class="card hidden">
       <div class="camera-header">
-        <span id="live-status" class="status-pill">● Tracking 33 Body Points</span>
-        <span id="timer-display" class="timer">00:05</span>
+        <span id="live-status" class="status-pill">● Loading AI Model...</span>
+        <span id="timer-display" class="timer">00:08</span>
       </div>
 
       <div class="video-wrapper">
         <video id="webcam" autoplay playsinline muted></video>
         <canvas id="pose-overlay"></canvas>
         <div id="voice-caption" class="caption-banner">
-          "Step back 2 meters so your knees and ankles are visible..."
+          "Initializing MediaPipe 33-point tracker..."
         </div>
       </div>
 
       <div class="camera-controls">
-        <button id="btn-capture-analysis" class="btn primary">Finish & Analyze Angles</button>
+        <button id="btn-capture-analysis" class="btn primary">Finish & Analyze Measured Angles</button>
         <button id="btn-cancel-camera" class="btn ghost">Back</button>
       </div>
     </section>
@@ -85,19 +89,19 @@
 
       <div class="metrics-grid">
         <div class="metric-card">
-          <span class="metric-label">Knee Cave-In (Valgus)</span>
-          <strong id="metric-knee" class="metric-value">14.2°</strong>
-          <small id="metric-knee-note">Slight inward drift on left knee</small>
+          <span class="metric-label">Peak Knee Cave-In</span>
+          <strong id="metric-knee" class="metric-value">--°</strong>
+          <small id="metric-knee-note">Measured hip-knee-ankle alignment</small>
         </div>
         <div class="metric-card">
           <span class="metric-label">Left / Right Balance</span>
-          <strong id="metric-balance" class="metric-value">56% / 44%</strong>
-          <small id="metric-balance-note">12% weight shift to right side</small>
+          <strong id="metric-balance" class="metric-value">--% / --%</strong>
+          <small id="metric-balance-note">Hip & knee load symmetry</small>
         </div>
         <div class="metric-card">
-          <span class="metric-label">Landing Stiffness</span>
-          <strong id="metric-stiffness" class="metric-value">138° Flex</strong>
-          <small id="metric-stiffness-note">Needs deeper hip/knee absorption</small>
+          <span class="metric-label">Min Knee Flexion</span>
+          <strong id="metric-stiffness" class="metric-value">--°</strong>
+          <small id="metric-stiffness-note">Lowest squat/landing bend angle</small>
         </div>
       </div>
 
@@ -106,18 +110,12 @@
           <h3>Plain-Words Feedback</h3>
           <button id="btn-speak-result" class="btn small">🔊 Listen</button>
         </div>
-        <p id="advice-text">
-          Your left knee drifts slightly inward at the bottom of your squat, and you favor your right leg. Strengthening your glutes and practicing controlled landings will improve alignment before strain builds up.
-        </p>
+        <p id="advice-text"></p>
       </div>
 
       <div class="plan-box">
         <h3>Your 2-Week Corrective Plan (10 Mins / Day)</h3>
-        <ul id="exercise-list" class="exercise-list">
-          <li><strong>Glute Bridges</strong> — 3 sets × 12 reps (focus on pushing knees outward)</li>
-          <li><strong>Slow Eccentric Squats</strong> — 3 sets × 8 reps (3-second descent in front of mirror)</li>
-          <li><strong>Single-Leg Balance Hold</strong> — 3 sets × 30 sec per side</li>
-        </ul>
+        <ul id="exercise-list" class="exercise-list"></ul>
       </div>
 
       <div class="disclaimer-box">
