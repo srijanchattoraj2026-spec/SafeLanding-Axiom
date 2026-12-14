@@ -1,34 +1,89 @@
 # SafeLanding
-**Catching Injuries Before They Happen** | Team **Axiom** · VIT Chennai (Unscripted 2026 — Track 04)
+
+Real-Time Biomechanical Movement Screening & Injury Prevention Engine
+
+Built by Team Axiom, SafeLanding uses on-device 33-point computer vision and a FastAPI biomechanical scoring engine to identify risky lower-limb movement patterns and generate tailored corrective exercise routines.
+
+---
 
 ## Overview
-SafeLanding is a privacy-first, phone-camera movement screening web app that helps students, athletes, and gym beginners identify and fix risky movement patterns before they turn into injuries.
 
-## The Problem
-Most sports and gym injuries build up from subtle biomechanical faults—knees caving inward (valgus), left/right weight asymmetry, and stiff jump landings. College athletes and gym beginners rarely have access to sports physiotherapists and usually only get checked *after* an injury occurs.
+Non-contact ACL tears, patellofemoral pain, and lower-limb overuse injuries are often preceded by measurable movement faults such as dynamic knee valgus (inward knee collapse), bilateral pelvic asymmetry, and stiff landing mechanics. Clinical motion-capture labs are expensive and inaccessible to most amateur athletes and local clubs.
 
-## How It Works
-1. **Setup:** Prop a smartphone 2–3 meters away; voice cues guide the user through three movements (squat, jump landing, single-leg squat).
-2. **On-Device Pose Tracking:** MediaPipe tracks 33 body landmarks per frame directly on the phone—video never leaves the device.
-3. **Risk Scoring & Coaching:** Measured joint angles are sent to the FastAPI backend, scored against physiotherapy screening rules, and passed to our fine-tuned Adaption model to generate plain-language risk explanations and a 2-week corrective exercise plan (with English, Hindi, and Tamil voice feedback).
-4. **Progress Tracking:** Re-test weekly to track improvement. High-risk results or pain always direct the user to consult a physiotherapist.
+SafeLanding turns a standard webcam or phone camera into a preventive screening tool:
 
-## Tech Stack
-- **Frontend:** HTML, CSS, JavaScript (Mobile web app—zero installation required)
-- **Backend:** FastAPI (Python)
-- **AI & Vision:** MediaPipe Pose (33-point tracking), fine-tuned Adaption model, Gemini API (clip quality verification & Q&A), ElevenLabs (multilingual voice cues)
-- **Database:** Firebase (user authentication & weekly progress trends)
+* **No Wearable Sensors:** Requires only a camera positioned 2 to 3 meters away with full head-to-toe visibility.
+* **On-Device Video Privacy:** Video frames are processed locally in the browser and never uploaded to external servers. Only extracted joint angles are sent to the backend for scoring.
+* **Actionable Corrective Plans:** Translates joint angles into plain-language physiotherapy feedback and a 2-week daily exercise block in English, Hindi, and Tamil.
+
+---
+
+## Key Features
+
+* **Stabilized 33-Point Pose Tracking:** Uses MediaPipe Pose (`modelComplexity: 1`) paired with an Exponential Moving Average (EMA, `alpha = 0.52`) landmark filter to eliminate frame-to-frame skeleton jitter during squats and jump landings.
+* **Real-Time Alignment Overlay:** Renders a composite canvas stream with dynamic color-coded knee alignment rings (green for optimal tracking, amber for mild drift, red for high valgus strain), alongside a live HUD tracking knee valgus, knee flexion, trunk lean, and completed reps.
+* **Unlimited User-Controlled Recording:** Replaces fixed countdown timers with an open-ended stopwatch and local `MediaRecorder` capture, allowing athletes to perform sets at their own pace until clicking Finish Screening.
+* **Kinematic Report & Export:** Generates a 4-metric summary, a session-wide joint angle trajectory graph, a joint-by-joint clinical reference table, a downloadable `.webm` annotated skeleton replay, and print-to-PDF support.
+* **Multilingual Voice & AI Coaching:** Integrates FastAPI with Gemini 2.5 Flash for individualized coaching and ElevenLabs Multilingual v2 (`en-IN`, `hi-IN`, `ta-IN`) for spoken feedback, backed by deterministic offline rules and browser speech synthesis if API keys or internet access are unavailable.
+
+---
+
+## System Architecture
+
+1. **Browser Frontend (`frontend/`):** Captures 4K/HD webcam input, runs MediaPipe Pose detection, smooths the 33 landmarks via EMA filtering, draws the composite skeleton overlay, records the local `.webm` replay, and computes peak valgus angle, bilateral hip load split, minimum knee flexion, and trunk inclination.
+2. **FastAPI Backend (`backend/main.py`):** Receives anonymized kinematic metrics via `POST /analyze`, classifies overall movement risk (`LOW RISK`, `MODERATE RISK`, or `HIGH RISK`), and returns joint notes, coaching advice, and three targeted corrective exercises. A secondary `POST /tts` endpoint synthesizes spoken feedback.
+
+---
+
+## Biomechanical Scoring Thresholds
+
+SafeLanding evaluates Bodyweight Squats, Drop Jump Landings, and Single-Leg Squats against standard lower-limb screening thresholds:
+
+* **Frontal Knee Valgus:** Low Risk under 10.0 deg | Moderate Risk 10.0 to 17.9 deg | High Risk 18.0 deg or higher (medial knee collapse; primary marker of non-contact ACL strain).
+* **Bilateral Load Asymmetry:** Low Risk under 8% delta | Moderate Risk 8% to 15% delta | High Risk 16% delta or higher (indicates single-side compensation or hip abductor weakness).
+* **Eccentric Knee Flexion:** Low Risk 95 to 145 deg | Moderate Risk over 145 deg | High Risk over 155 deg (measures shock absorption during landing deceleration).
+* **Trunk Forward Lean:** Low Risk under 25 deg | Moderate Risk 25 to 30 deg | High Risk over 30 deg (monitors torso control and anterior knee load).
+
+---
 
 ## Repository Structure
-- `frontend/html/` — HTML templates
-- `frontend/css/` — Stylesheets
-- `frontend/javascript/` — Client-side logic & MediaPipe pose tracking
-- `backend/` — FastAPI server & risk-scoring logic
-- `README.md` — Project overview and documentation
 
-## Team Axiom
-- **Srijan Chattoraj** (Lead) — `26BCE5295`
-- **Bhumika Kumari** — `26BCE5528`
-- **Drishti Jhunjhunwala** — `26BCE5219`
-- **Shibasis Chatterjee** — `26BCE5233`
-- **Disha Maheshwari** — `26BCE5539`
+* `backend/main.py` — FastAPI server implementing `/`, `/analyze`, and `/tts` with CORS support, Gemini integration, ElevenLabs TTS, and deterministic offline fallbacks.
+* `backend/requirements.txt` — Python package requirements (`fastapi`, `uvicorn`, `google-genai`, `httpx`, `python-dotenv`, `pydantic`).
+* `frontend/html/index.html` — Three-stage web interface (Movement Setup, Live Camera Screening, Biomechanical Risk Report).
+* `frontend/css/style.css` — Responsive dark-mode stylesheet, telemetry HUD layout, clinical table styling, and print stylesheet.
+* `frontend/javascript/app.js` — MediaPipe initialization, EMA landmark smoother, composite video recorder, trajectory chart renderer, and FastAPI client.
+* `Start_SafeLanding.bat` — Windows batch script that starts the Uvicorn backend on port `8000` and launches the frontend in the default browser.
+
+---
+
+## Setup and Usage
+
+### Windows One-Click Launch
+
+1. Open File Explorer and navigate to `C:\Users\LENOVO\SafeLanding` (or use your Desktop shortcut).
+2. Double-click `Start_SafeLanding.bat` to start the FastAPI server on `http://127.0.0.1:8000` and open `frontend/html/index.html` in your browser.
+3. Confirm the top-right header displays the green **FastAPI AI Engine Online** status badge.
+
+### Manual Setup
+
+1. Install Python dependencies: `pip install -r backend/requirements.txt`
+2. Start the FastAPI server: `python -m uvicorn backend.main:app --reload --host 0.0.0.0 --port 8000`
+3. Open `frontend/html/index.html` in Chrome or Edge. Interactive API documentation is also available at `http://127.0.0.1:8000/docs`.
+
+### Optional API Configuration
+
+Create `backend/.env` with `GEMINI_API_KEY` and `ELEVENLABS_API_KEY` to enable generative coaching and neural voice synthesis. If `backend/.env` is omitted, SafeLanding runs using its built-in physiotherapy rule engine and native browser speech synthesis.
+
+---
+
+## API Endpoints
+
+* **`POST /analyze`:** Accepts extracted kinematic angles (`movement`, `valgus_angle`, `left_pct`, `right_pct`, `knee_flexion`, `language`) and returns risk classification, joint notes, coaching feedback, and corrective exercises.
+* **`POST /tts`:** Accepts coaching text and a language code (`en-IN`, `hi-IN`, or `ta-IN`) and returns base64-encoded MP3 audio when an ElevenLabs API key is configured.
+
+---
+
+## Privacy and Medical Disclaimer
+
+All video streams and recorded `.webm` files remain strictly on the local device. SafeLanding is an educational movement screening tool and does not provide medical diagnoses. Athletes experiencing joint pain or receiving a High Risk result should consult a licensed physiotherapist.
