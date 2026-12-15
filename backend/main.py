@@ -198,11 +198,9 @@ async def synthesize_voice(req: TTSRequest):
     return {"audio_base64": None, "fallback": True}
 from history import router as history_router
 app.include_router(history_router)
-
-from exercises import router as exercises_router
-from followup import router as followup_router
 from auth import router as auth_router
-
-app.include_router(exercises_router)
-app.include_router(followup_router)
 app.include_router(auth_router)
+from exercises import router as exercises_router
+app.include_router(exercises_router)
+from followup import router as followup_router
+app.include_router(followup_router)

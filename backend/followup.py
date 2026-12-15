@@ -3,9 +3,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel
 from dotenv import load_dotenv
 
-ENV_PATH = os.path.join(os.path.dirname(__file__), ".env")
-load_dotenv(dotenv_path=ENV_PATH)
-
+load_dotenv()
 router = APIRouter(tags=["followup"])
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 
@@ -28,38 +26,10 @@ class FollowUpRequest(BaseModel):
     language: str = "en-IN"
 
 
-def offline_coach_reply(req: FollowUpRequest) -> str:
-    q = req.question.lower()
-    if any(word in q for word in ["pain", "hurt", "sharp", "ache", "swell", "sore"]):
-        return (
-            "If you feel sharp pain or discomfort around your joint, stop the exercise right away. "
-            "Rest the area and consult a licensed physiotherapist before resuming training."
-        )
-    if any(word in q for word in ["cave", "inward", "valgus", "wobble", "collapse"]):
-        return (
-            "Knees usually drift inward when the outer hip muscles tire faster than the thighs. "
-            "Focus on pushing your knees gently outward over your middle toes and practice the Glute Bridge and Side-Lying Leg Raise."
-        )
-    if any(word in q for word in ["sport", "play", "play?", "game", "match", "run"]):
-        if "HIGH" in req.risk_level.upper():
-            return (
-                "Because your screening showed a High Risk pattern, pause high-impact cutting and jumping sports for 1 to 2 weeks. "
-                "Complete your daily corrective exercises first and re-screen before returning to full matches."
-            )
-        return (
-            "You can continue light training, provided you stay completely pain-free and warm up with Glute Bridges first. "
-            "Focus on soft, controlled knee alignment during every landing and change of direction."
-        )
-    return (
-        f"For your {req.movement} screening ({req.risk_level}), focus on slow, controlled repetitions while keeping your kneecaps aligned over your toes. "
-        "Follow the step-by-step exercises above 4 to 5 days a week and re-test in 14 days."
-    )
-
-
 @router.post("/followup")
 def answer_question(req: FollowUpRequest):
     if not GEMINI_API_KEY:
-        return {"answer": offline_coach_reply(req), "fallback": True}
+        return {"answer": SAFE_REPLY, "fallback": True}
 
     target_lang = LANGUAGE_NAMES.get(req.language, "English")
     prompt = (
@@ -83,10 +53,10 @@ def answer_question(req: FollowUpRequest):
         )
         answer_text = (response.text or "").strip()
         if not answer_text:
-            return {"answer": offline_coach_reply(req), "fallback": True}
+            return {"answer": SAFE_REPLY, "fallback": True}
         return {"answer": answer_text, "fallback": False}
     except Exception:
-        return {"answer": offline_coach_reply(req), "fallback": True}
+        return {"answer": SAFE_REPLY, "fallback": True}
 
 
 if __name__ == "__main__":

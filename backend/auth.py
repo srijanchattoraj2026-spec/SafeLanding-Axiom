@@ -1,14 +1,27 @@
 import sqlite3
 import hashlib
+import hmac
 import os
-from datetime import datetime
-from fastapi import APIRouter, HTTPException, Header
+import secrets
+from datetime import datetime, timezone
+from typing import Optional
+
+from dotenv import load_dotenv
+from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel
+
+load_dotenv()
 
 router = APIRouter(prefix="/auth", tags=["accounts"])
 
 DB_PATH = os.path.join(os.path.dirname(__file__), "safelanding_users.db")
-ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "AXIOM")
+
+# scrypt parameters (n=2^14, r=8, p=1 is the commonly recommended interactive setting)
+SCRYPT_N = 2 ** 14
+SCRYPT_R = 8
+SCRYPT_P = 1
+SCRYPT_DKLEN = 64
+SALT_BYTES = 16
 
 
 def get_db():
@@ -31,8 +44,28 @@ def get_db():
     return conn
 
 
+def _scrypt(pw: str, salt: bytes) -> bytes:
+    return hashlib.scrypt(
+        pw.encode("utf-8"), salt=salt, n=SCRYPT_N, r=SCRYPT_R, p=SCRYPT_P, dklen=SCRYPT_DKLEN
+    )
+
+
 def hash_password(pw: str) -> str:
-    return hashlib.sha256(pw.encode("utf-8")).hexdigest()
+    """Return 'scrypt$<salt hex>$<hash hex>' using a random per-user salt."""
+    salt = secrets.token_bytes(SALT_BYTES)
+    return f"scrypt${salt.hex()}${_scrypt(pw, salt).hex()}"
+
+
+def verify_password(pw: str, stored: str) -> bool:
+    try:
+        scheme, salt_hex, hash_hex = stored.split("$")
+        if scheme != "scrypt":
+            return False
+        salt = bytes.fromhex(salt_hex)
+        expected = bytes.fromhex(hash_hex)
+    except (ValueError, AttributeError):
+        return False
+    return hmac.compare_digest(_scrypt(pw, salt), expected)
 
 
 class RegisterRequest(BaseModel):
@@ -44,10 +77,6 @@ class RegisterRequest(BaseModel):
 
 class LoginRequest(BaseModel):
     email: str
-    password: str
-
-
-class AdminVerifyRequest(BaseModel):
     password: str
 
 
@@ -68,7 +97,7 @@ def register_user(req: RegisterRequest):
                 email,
                 req.sport.strip() or "General Fitness",
                 hash_password(req.password),
-                datetime.utcnow().isoformat(),
+                datetime.now(timezone.utc).isoformat(),
             ),
         )
         conn.commit()
@@ -93,7 +122,7 @@ def login_user(req: LoginRequest):
     row = conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
     conn.close()
 
-    if not row or row["password_hash"] != hash_password(req.password):
+    if not row or not verify_password(req.password, row["password_hash"]):
         raise HTTPException(status_code=401, detail="Invalid email or password.")
 
     return {
@@ -105,17 +134,58 @@ def login_user(req: LoginRequest):
     }
 
 
+def _secret_matches(supplied: Optional[str], expected: str) -> bool:
+    if not supplied:
+        return False
+    return hmac.compare_digest(supplied.strip().encode("utf-8"), expected.encode("utf-8"))
+
+
+def _require_admin(x_admin_key: Optional[str], x_admin_password: Optional[str]) -> None:
+    """Allow access if X-Admin-Key matches ADMIN_KEY or X-Admin-Password matches
+    ADMIN_PASSWORD (both read from .env; there are no defaults).
+
+    503 if the secret for the credential being used is not configured,
+    401 if a configured secret does not match or no credential is sent.
+    """
+    admin_key = os.getenv("ADMIN_KEY", "").strip()
+    admin_password = os.getenv("ADMIN_PASSWORD", "").strip()
+
+    if admin_key and _secret_matches(x_admin_key, admin_key):
+        return
+    if admin_password and _secret_matches(x_admin_password, admin_password):
+        return
+
+    supplied = [(x_admin_key, admin_key), (x_admin_password, admin_password)]
+    supplied = [(value, secret) for value, secret in supplied if value]
+    if supplied:
+        not_configured = all(not secret for _, secret in supplied)
+    else:
+        not_configured = not admin_key and not admin_password
+    if not_configured:
+        raise HTTPException(status_code=503, detail="Admin access is not configured.")
+    raise HTTPException(status_code=401, detail="Invalid or missing admin credentials.")
+
+
+class AdminVerifyRequest(BaseModel):
+    password: str
+
+
 @router.post("/admin/verify")
 def verify_admin(req: AdminVerifyRequest):
-    if req.password.strip() != ADMIN_PASSWORD:
+    admin_password = os.getenv("ADMIN_PASSWORD", "").strip()
+    if not admin_password:
+        raise HTTPException(status_code=503, detail="Admin access is not configured.")
+    if not _secret_matches(req.password, admin_password):
         raise HTTPException(status_code=403, detail="Invalid admin password.")
     return {"status": "authorized"}
 
 
 @router.get("/accounts")
-def list_all_accounts(x_admin_password: str = Header(default="")):
-    if x_admin_password.strip() != ADMIN_PASSWORD:
-        raise HTTPException(status_code=403, detail="Admin password required to view accounts.")
+def list_all_accounts(
+    x_admin_key: Optional[str] = Header(default=None),
+    x_admin_password: Optional[str] = Header(default=None),
+):
+    _require_admin(x_admin_key, x_admin_password)
 
     conn = get_db()
     rows = conn.execute(
