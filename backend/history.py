@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, Field
 
 router = APIRouter(tags=["history"])
@@ -219,7 +219,14 @@ def delete_history(user_id: str):
 
 
 @router.get("/physio/flagged", response_model=List[FlaggedUser])
-def flagged_users():
+def flagged_users(x_admin_password: str = Header(default=""), x_admin_key: str = Header(default="")):
+    admin_pw = os.getenv("ADMIN_PASSWORD", "").strip()
+    admin_key = os.getenv("ADMIN_KEY", "").strip()
+    if not admin_pw and not admin_key:
+        raise HTTPException(status_code=503, detail="Admin password is not configured on the server.")
+    provided = x_admin_password.strip() or x_admin_key.strip()
+    if not provided or provided not in {v for v in (admin_pw, admin_key) if v}:
+        raise HTTPException(status_code=403, detail="Invalid admin password.")
     """Physio view: users whose MOST RECENT test was high risk, worst first."""
     latest = {}
     for row in _load():  # oldest first, so later rows overwrite earlier ones

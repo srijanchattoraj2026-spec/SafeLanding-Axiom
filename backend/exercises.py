@@ -4,6 +4,7 @@ router = APIRouter(tags=["exercises"])
 
 EXERCISES = {
     "glute-bridge": {
+        "safety": "Keep your lower back relaxed; stop if you feel pinching in your hips or back.",
         "name": "Glute Bridge",
         "helps_with": "knees moving inward",
         "sets": "3 sets of 12",

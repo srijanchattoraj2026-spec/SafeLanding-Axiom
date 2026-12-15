@@ -46,11 +46,18 @@ def test_movements_are_tracked_separately():
     assert len(client.get("/sessions/asha").json()["sessions"]) == 2
 
 
-def test_flagged_uses_latest_test_only():
+def test_flagged_requires_admin_password(monkeypatch):
+    monkeypatch.setenv("ADMIN_PASSWORD", "secret123")
+    assert client.get("/physio/flagged").status_code == 403
+    assert client.get("/physio/flagged", headers={"X-Admin-Password": "wrong"}).status_code == 403
+
+
+def test_flagged_uses_latest_test_only(monkeypatch):
+    monkeypatch.setenv("ADMIN_PASSWORD", "secret123")
     client.post("/sessions", json=make("asha", 19.0, 60, "HIGH RISK"))
     client.post("/sessions", json=make("asha", 9.0, 51, "LOW RISK"))   # improved
     client.post("/sessions", json=make("ravi", 22.0, 62, "HIGH RISK"))
-    flagged = client.get("/physio/flagged").json()
+    flagged = client.get("/physio/flagged", headers={"X-Admin-Password": "secret123"}).json()
     assert [f["user_id"] for f in flagged] == ["ravi"]
 
 
