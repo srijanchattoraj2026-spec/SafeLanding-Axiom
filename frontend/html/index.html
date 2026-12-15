@@ -8,7 +8,6 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="../css/style.css" />
-  <!-- MediaPipe Pose & Drawing Utilities -->
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose/pose.js" crossorigin="anonymous"></script>
 </head>
@@ -18,27 +17,83 @@
 
   <header class="topbar">
     <div class="brand">
-      <div class="logo-mark">
-        <span class="pulse-dot"></span>
-      </div>
+      <div class="logo-mark"><span class="pulse-dot"></span></div>
       <div>
         <h1>SafeLanding</h1>
         <span class="brand-sub">TEAM AXIOM · SPORTS BIOMECHANICS</span>
       </div>
     </div>
     <div class="header-badges">
+      <span id="user-pill" class="privacy-badge hidden">👤 Guest</span>
+      <button id="btn-view-accounts" class="btn small">📋 Accounts DB</button>
       <span id="backend-status-badge" class="backend-badge offline">● Checking API...</span>
-      <span id="res-badge" class="tech-badge">EMA SMOOTHED · 4K/HD</span>
-      <span class="privacy-badge">🔒 100% On-Device Video</span>
+      <span class="privacy-badge">🔒 On-Device Video</span>
     </div>
   </header>
 
   <main class="container">
+    <!-- ACCOUNTS DIRECTORY MODAL (For Judges / Admin View) -->
+    <section id="accounts-drawer" class="card glass hidden" style="margin-bottom:1.25rem;">
+      <div class="result-header" style="margin-bottom:0.75rem;">
+        <div>
+          <p class="eyebrow">BACKEND SQLITE ACCOUNT REGISTRY</p>
+          <h3 style="font-size:1.15rem;">Registered Athlete & Clinician Accounts</h3>
+        </div>
+        <button id="btn-close-accounts" class="btn small">✕ Close</button>
+      </div>
+      <div id="accounts-list-box" style="font-size:0.85rem;color:var(--muted);">Loading accounts...</div>
+    </section>
+
+    <!-- SCREEN 0: ACCOUNT LOGIN / REGISTRATION -->
+    <section id="screen-auth" class="card glass active">
+      <div class="hero-row">
+        <span class="hero-tag">ATHLETE & COACH PORTAL</span>
+        <span class="version-chip">SQLite Account Sync</span>
+      </div>
+      <h2>Sign in to track your movement screenings.</h2>
+      <p class="subtitle">
+        Create an athlete account or sign in so your profile, sport, and biomechanical reports stay linked across sessions.
+      </p>
+
+      <div class="grid-3col" style="grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));">
+        <div class="form-group">
+          <label for="auth-name">Full Name (Required for New Account)</label>
+          <input type="text" id="auth-name" placeholder="e.g., Arjun Kumar" />
+        </div>
+        <div class="form-group">
+          <label for="auth-email">Email Address</label>
+          <input type="text" id="auth-email" placeholder="e.g., arjun@teamaxiom.in" />
+        </div>
+        <div class="form-group">
+          <label for="auth-password">Password</label>
+          <input type="password" id="auth-password" placeholder="Enter password" style="width:100%;padding:0.78rem 0.95rem;border-radius:12px;background:var(--surface-solid);color:var(--text);border:1px solid var(--border);font-size:0.93rem;" />
+        </div>
+        <div class="form-group">
+          <label for="auth-sport">Primary Sport / Activity</label>
+          <select id="auth-sport">
+            <option value="Football / Futsal">Football / Futsal</option>
+            <option value="Basketball / Volleyball">Basketball / Volleyball</option>
+            <option value="Running / Athletics">Running / Athletics</option>
+            <option value="Badminton / Tennis">Badminton / Tennis</option>
+            <option value="General Fitness">General Fitness</option>
+          </select>
+        </div>
+      </div>
+
+      <p id="auth-error" class="hidden" style="color:var(--danger);font-size:0.84rem;margin-bottom:0.9rem;"></p>
+
+      <div class="action-stack" style="grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));">
+        <button id="btn-register" class="btn primary">Create Account & Continue →</button>
+        <button id="btn-login" class="btn secondary">Sign In to Existing Account</button>
+        <button id="btn-guest" class="btn ghost">Quick Demo (Guest)</button>
+      </div>
+    </section>
+
     <!-- SCREEN 1: SETUP & MOVEMENT SELECTION -->
-    <section id="screen-setup" class="card glass active">
+    <section id="screen-setup" class="card glass hidden">
       <div class="hero-row">
         <span class="hero-tag">PREVENTIVE ACL & LOWER-LIMB SCREENING</span>
-        <span class="version-chip">v2.0 · Unlimited Duration</span>
+        <button id="btn-switch-account" class="btn small">Switch Account</button>
       </div>
       <h2>Catch risky movement patterns before they become an injury.</h2>
       <p class="subtitle">
@@ -48,7 +103,7 @@
       <div class="grid-3col">
         <div class="form-group">
           <label for="athlete-name">1. Athlete / Subject Name</label>
-          <input type="text" id="athlete-name" placeholder="e.g., Arjun K. (Optional)" />
+          <input type="text" id="athlete-name" placeholder="e.g., Arjun K." />
         </div>
 
         <div class="form-group">
@@ -67,30 +122,6 @@
             <option value="hi-IN">हिन्दी (Hindi)</option>
             <option value="ta-IN">தமிழ் (Tamil)</option>
           </select>
-        </div>
-      </div>
-
-      <div class="feature-pills">
-        <div class="pill-item">
-          <span class="pill-icon">🦴</span>
-          <div>
-            <strong>Zero-Twitch 33-Point AI</strong>
-            <small>EMA-filtered joint arcs & valgus alerts</small>
-          </div>
-        </div>
-        <div class="pill-item">
-          <span class="pill-icon">⏱️</span>
-          <div>
-            <strong>Unlimited Recording</strong>
-            <small>Stop & analyze only when you click</small>
-          </div>
-        </div>
-        <div class="pill-item">
-          <span class="pill-icon">📊</span>
-          <div>
-            <strong>Full Kinematic Report</strong>
-            <small>Angle timeline chart & downloadable video</small>
-          </div>
         </div>
       </div>
 
@@ -122,9 +153,8 @@
         <video id="webcam" autoplay playsinline muted class="hidden-video"></video>
         <canvas id="pose-overlay"></canvas>
 
-        <!-- Live Floating Telemetry HUD -->
         <div class="hud-telemetry">
-          <div class="hud-chip" id="chip-valgus">
+          <div class="hud-chip">
             <span>KNEE VALGUS</span>
             <strong id="hud-valgus">0.0°</strong>
           </div>
@@ -150,7 +180,7 @@
       <div class="camera-footer-bar">
         <p class="hint-text">Recording continues until you press the button below.</p>
         <div class="camera-controls">
-          <button id="btn-capture-analysis" class="btn primary pulse-btn">
+          <button id="btn-capture-analysis" class="btn primary">
             ✓ Finish Screening & Generate Report
           </button>
           <button id="btn-cancel-camera" class="btn ghost">Cancel</button>
@@ -172,7 +202,6 @@
         </div>
       </div>
 
-      <!-- Recorded Skeleton Video Replay Box -->
       <div id="recording-container" class="replay-box hidden">
         <div class="replay-header">
           <span>🎬 Annotated Composite Skeleton Replay</span>
@@ -183,7 +212,6 @@
         <video id="recorded-playback" controls playsinline loop></video>
       </div>
 
-      <!-- 4-Card Primary KPI Grid -->
       <div class="metrics-grid">
         <div class="metric-card">
           <span class="metric-label">Peak Knee Cave-In (Valgus)</span>
@@ -207,7 +235,6 @@
         </div>
       </div>
 
-      <!-- Interactive Joint Angle Timeline Graph -->
       <div class="chart-box">
         <div class="chart-header">
           <h3>📈 Session Joint Angle Trajectory</h3>
@@ -219,7 +246,6 @@
         <canvas id="angle-chart" width="760" height="190"></canvas>
       </div>
 
-      <!-- Detailed Clinical Breakdown Table -->
       <div class="table-box">
         <h3>🔬 Detailed Joint-by-Joint Breakdown</h3>
         <table class="clinical-table">
@@ -235,7 +261,6 @@
         </table>
       </div>
 
-      <!-- AI Coach Plain-Words Feedback -->
       <div class="advice-box">
         <div class="advice-header">
           <h3>🩺 AI Physiotherapist Assessment</h3>
@@ -244,23 +269,23 @@
         <p id="advice-text"></p>
       </div>
 
-      <!-- 2-Week Corrective Plan -->
+      <!-- Plain-Word Step-by-Step Corrective Exercise Library -->
       <div class="plan-box">
-        <h3>🏋️ Personalized 2-Week Corrective Protocol (10 Mins / Day)</h3>
-        <ul id="exercise-list" class="exercise-list"></ul>
+        <h3>🏋️ Step-by-Step Corrective Exercises (Plain-Word Guide)</h3>
+        <div id="exercise-cards" style="display:grid;gap:0.85rem;margin-top:0.85rem;"></div>
       </div>
 
-      <!-- Interactive Athlete Follow-Up Q&A -->
+      <!-- Live Gemini POST /followup Q&A -->
       <div class="qa-box">
-        <h3>💬 Ask the Movement Coach</h3>
+        <h3>💬 Ask the Movement Coach (AI Follow-Up)</h3>
         <div class="qa-presets">
-          <button class="chip-btn" data-q="Why does knee cave-in increase injury risk?">Why does knee cave-in matter?</button>
-          <button class="chip-btn" data-q="Can I keep playing sports during this 2-week plan?">Can I keep playing sports?</button>
-          <button class="chip-btn" data-q="How should I warm up before training?">Pre-training warm-up?</button>
+          <button class="chip-btn" data-q="Why do my knees cave inward during squats?">Why do my knees cave inward?</button>
+          <button class="chip-btn" data-q="Can I continue playing sports while doing these exercises?">Can I keep playing sports?</button>
+          <button class="chip-btn" data-q="What if I feel sharp pain around my kneecap?">What if I feel knee pain?</button>
         </div>
         <div class="qa-input-row">
-          <input type="text" id="qa-input" placeholder="Ask a question about your results or exercises..." />
-          <button id="btn-ask-coach" class="btn small primary-mini">Ask</button>
+          <input type="text" id="qa-input" placeholder="Ask any question about your plan in English, Hindi, or Tamil..." />
+          <button id="btn-ask-coach" class="btn small primary-mini">Ask AI</button>
         </div>
         <p id="qa-answer" class="qa-answer hidden"></p>
       </div>

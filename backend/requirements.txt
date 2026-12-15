@@ -4,3 +4,5 @@ pydantic
 google-genai
 httpx
 python-dotenv
+firebase-admin
+pytest

@@ -1,10 +1,20 @@
 const API_BASE_URL = "http://127.0.0.1:8000";
 
 const screens = {
+  auth: document.getElementById("screen-auth"),
   setup: document.getElementById("screen-setup"),
   camera: document.getElementById("screen-camera"),
   results: document.getElementById("screen-results"),
 };
+
+let currentUser = {
+  user_id: "guest_athlete",
+  full_name: "Guest Athlete",
+  email: "guest@safelanding.local",
+  sport: "General Fitness",
+};
+
+let currentRiskLevel = "MODERATE RISK";
 
 const athleteInput = document.getElementById("athlete-name");
 const movementSelect = document.getElementById("movement-select");
@@ -16,6 +26,7 @@ const timerEl = document.getElementById("timer-display");
 const statusPill = document.getElementById("live-status");
 const resTag = document.getElementById("stream-resolution");
 const backendBadge = document.getElementById("backend-status-badge");
+const userPill = document.getElementById("user-pill");
 
 const hudValgus = document.getElementById("hud-valgus");
 const hudFlex = document.getElementById("hud-flex");
@@ -30,14 +41,12 @@ let elapsedSeconds = 0;
 let isRecording = false;
 let isSendingFrame = false;
 
-// EMA Smoothed landmarks state (eliminates twitching/jitter)
 let smoothedLandmarks = null;
 const EMA_ALPHA = 0.52;
 
 let mediaRecorder = null;
 let recordedChunks = [];
 let recordedVideoUrl = null;
-
 let sessionStats = {};
 
 function resetSessionStats() {
@@ -50,11 +59,10 @@ function resetSessionStats() {
     rightHipDropSum: 0,
     repCount: 0,
     inSquatPhase: false,
-    angleHistory: [], // Stores { valgus, flexion } samples for the results chart
+    angleHistory: [],
   };
 }
 
-// Check FastAPI health on page load
 async function checkBackendHealth() {
   try {
     const res = await fetch(`${API_BASE_URL}/`);
@@ -69,20 +77,131 @@ async function checkBackendHealth() {
 }
 checkBackendHealth();
 
+function showScreen(name) {
+  Object.values(screens).forEach((s) => s.classList.add("hidden"));
+  screens[name].classList.remove("hidden");
+}
+
+function enterAppAsUser(userObj) {
+  currentUser = userObj;
+  athleteInput.value = userObj.full_name;
+  userPill.textContent = `👤 ${userObj.full_name} (${userObj.sport})`;
+  userPill.classList.remove("hidden");
+  showScreen("setup");
+}
+
+// Auth Handlers
+document.getElementById("btn-register").addEventListener("click", async () => {
+  const errEl = document.getElementById("auth-error");
+  errEl.classList.add("hidden");
+  const full_name = document.getElementById("auth-name").value.trim();
+  const email = document.getElementById("auth-email").value.trim();
+  const password = document.getElementById("auth-password").value;
+  const sport = document.getElementById("auth-sport").value;
+
+  if (!full_name || !email || !password) {
+    errEl.textContent = "Please fill in your full name, email, and password.";
+    errEl.classList.remove("hidden");
+    return;
+  }
+
+  try {
+    const res = await fetch(`${API_BASE_URL}/auth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ full_name, email, password, sport }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Registration failed");
+    enterAppAsUser(data);
+  } catch (err) {
+    errEl.textContent = err.message;
+    errEl.classList.remove("hidden");
+  }
+});
+
+document.getElementById("btn-login").addEventListener("click", async () => {
+  const errEl = document.getElementById("auth-error");
+  errEl.classList.add("hidden");
+  const email = document.getElementById("auth-email").value.trim();
+  const password = document.getElementById("auth-password").value;
+
+  if (!email || !password) {
+    errEl.textContent = "Please enter your email and password.";
+    errEl.classList.remove("hidden");
+    return;
+  }
+
+  try {
+    const res = await fetch(`${API_BASE_URL}/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Invalid credentials");
+    enterAppAsUser(data);
+  } catch (err) {
+    errEl.textContent = err.message;
+    errEl.classList.remove("hidden");
+  }
+});
+
+document.getElementById("btn-guest").addEventListener("click", () => {
+  enterAppAsUser({
+    user_id: "guest_demo",
+    full_name: "Demo Athlete",
+    email: "demo@safelanding.local",
+    sport: "Football / Futsal",
+  });
+});
+
+document.getElementById("btn-switch-account").addEventListener("click", () => {
+  showScreen("auth");
+});
+
+// View All Registered Accounts in SQLite DB
+document.getElementById("btn-view-accounts").addEventListener("click", async () => {
+  const drawer = document.getElementById("accounts-drawer");
+  const box = document.getElementById("accounts-list-box");
+  drawer.classList.remove("hidden");
+  try {
+    const res = await fetch(`${API_BASE_URL}/auth/accounts`);
+    const data = await res.json();
+    if (!data.accounts || data.accounts.length === 0) {
+      box.innerHTML = "<p>No accounts registered yet. Create one below to see it stored in SQLite.</p>";
+      return;
+    }
+    box.innerHTML = `
+      <p style="margin-bottom:0.5rem;">Total Stored Accounts: <strong>${data.total_accounts}</strong></p>
+      <table class="clinical-table">
+        <thead><tr><th>User ID</th><th>Name</th><th>Email</th><th>Sport</th><th>Created</th></tr></thead>
+        <tbody>
+          ${data.accounts
+            .map(
+              (a) =>
+                `<tr><td style="font-family:'JetBrains Mono',monospace;">${a.user_id}</td><td><strong>${a.full_name}</strong></td><td>${a.email}</td><td>${a.sport}</td><td>${a.created_at.split("T")[0]}</td></tr>`
+            )
+            .join("")}
+        </tbody>
+      </table>`;
+  } catch (_) {
+    box.innerHTML = "<p style='color:var(--warning);'>Backend server offline — start Uvicorn to inspect stored accounts.</p>";
+  }
+});
+
+document.getElementById("btn-close-accounts").addEventListener("click", () => {
+  document.getElementById("accounts-drawer").classList.add("hidden");
+});
+
 function formatDuration(sec) {
   const m = String(Math.floor(sec / 60)).padStart(2, "0");
   const s = String(sec % 60).padStart(2, "0");
   return `${m}:${s}`;
 }
 
-function showScreen(name) {
-  Object.values(screens).forEach((s) => s.classList.add("hidden"));
-  screens[name].classList.remove("hidden");
-}
-
 async function speakCue(text, useElevenLabs = false) {
   captionEl.textContent = `"${text}"`;
-
   if (useElevenLabs) {
     try {
       const res = await fetch(`${API_BASE_URL}/tts`, {
@@ -98,7 +217,6 @@ async function speakCue(text, useElevenLabs = false) {
       }
     } catch (_) {}
   }
-
   if ("speechSynthesis" in window) {
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
@@ -116,7 +234,6 @@ function calculateAngle(a, b, c) {
   return angle;
 }
 
-// Smooth incoming 33 landmarks using Exponential Moving Average to stop jitter
 function smoothLandmarksEMA(rawLandmarks) {
   if (!rawLandmarks) {
     smoothedLandmarks = null;
@@ -126,11 +243,9 @@ function smoothLandmarksEMA(rawLandmarks) {
     smoothedLandmarks = rawLandmarks.map((pt) => ({ ...pt }));
     return smoothedLandmarks;
   }
-
   for (let i = 0; i < rawLandmarks.length; i++) {
     const raw = rawLandmarks[i];
     const prev = smoothedLandmarks[i];
-    // Snap immediately if landmark re-enters after low visibility
     if ((raw.visibility || 0) < 0.35 || (prev.visibility || 0) < 0.35) {
       smoothedLandmarks[i] = { ...raw };
     } else {
@@ -160,7 +275,6 @@ function onPoseResults(results) {
 
     if (lKnee.visibility > 0.55 && rKnee.visibility > 0.55 && lAnkle.visibility > 0.55) {
       sessionStats.framesTracked++;
-
       const leftKneeAngle = calculateAngle(lHip, lKnee, lAnkle);
       const rightKneeAngle = calculateAngle(rHip, rKnee, rAnkle);
       const valgusDrift = Math.max(
@@ -169,7 +283,6 @@ function onPoseResults(results) {
       );
       const avgFlexion = (leftKneeAngle + rightKneeAngle) / 2;
 
-      // Trunk forward lean relative to vertical
       const midShoulderX = (lShoulder.x + rShoulder.x) / 2;
       const midShoulderY = (lShoulder.y + rShoulder.y) / 2;
       const midHipX = (lHip.x + rHip.x) / 2;
@@ -181,14 +294,12 @@ function onPoseResults(results) {
         )
       );
 
-      // Update live HUD
       hudValgus.textContent = `${valgusDrift.toFixed(1)}°`;
       hudValgus.style.color =
         valgusDrift >= 18 ? "#ef4444" : valgusDrift >= 10 ? "#f59e0b" : "#22c55e";
       hudFlex.textContent = `${Math.round(avgFlexion)}°`;
       hudTrunk.textContent = `${trunkLean}°`;
 
-      // Automatic rep counter (detects descent below 145° and return above 165°)
       if (avgFlexion < 145 && !sessionStats.inSquatPhase) {
         sessionStats.inSquatPhase = true;
       } else if (avgFlexion > 165 && sessionStats.inSquatPhase) {
@@ -210,7 +321,6 @@ function onPoseResults(results) {
       sessionStats.leftHipDropSum += lHip.y;
       sessionStats.rightHipDropSum += rHip.y;
 
-      // Record angle sample every 4th tracked frame for results chart
       if (sessionStats.framesTracked % 4 === 0 && sessionStats.angleHistory.length < 120) {
         sessionStats.angleHistory.push({
           valgus: Number(valgusDrift.toFixed(1)),
@@ -228,7 +338,6 @@ function onPoseResults(results) {
   }
 }
 
-// Draw glowing biomechanical angle ring at knee joints on canvas
 function drawJointRing(ctx, landmark, vw, vh, color, radius) {
   if (!landmark || (landmark.visibility || 0) < 0.5) return;
   const x = landmark.x * vw;
@@ -242,7 +351,6 @@ function drawJointRing(ctx, landmark, vw, vh, color, radius) {
 
 function renderCompositeLoop() {
   if (!isRecording) return;
-
   const vw = webcamEl.videoWidth;
   const vh = webcamEl.videoHeight;
 
@@ -257,11 +365,8 @@ function renderCompositeLoop() {
     ctx.save();
     ctx.translate(vw, 0);
     ctx.scale(-1, 1);
-
-    // 1. Crisp native camera frame
     ctx.drawImage(webcamEl, 0, 0, vw, vh);
 
-    // 2. Subtle calibration framing corners when no skeleton locked yet
     if (!smoothedLandmarks) {
       ctx.strokeStyle = "rgba(56, 189, 248, 0.45)";
       ctx.lineWidth = Math.max(3, vw / 400);
@@ -270,7 +375,6 @@ function renderCompositeLoop() {
       ctx.setLineDash([]);
     }
 
-    // 3. Draw EMA-smoothed biomechanical skeleton + color-coded knee rings
     if (smoothedLandmarks) {
       const lineScale = Math.max(3, Math.round(vw / 320));
       const dotScale = Math.max(5, Math.round(vw / 220));
@@ -289,7 +393,6 @@ function renderCompositeLoop() {
         radius: dotScale,
       });
 
-      // Highlight left (25) and right (26) knees with dynamic alignment rings
       drawJointRing(ctx, smoothedLandmarks[25], vw, vh, kneeColor, dotScale * 2.4);
       drawJointRing(ctx, smoothedLandmarks[26], vw, vh, kneeColor, dotScale * 2.4);
     }
@@ -302,7 +405,6 @@ function renderCompositeLoop() {
       });
     }
   }
-
   animFrameId = requestAnimationFrame(renderCompositeLoop);
 }
 
@@ -312,20 +414,14 @@ function startCanvasRecording() {
     URL.revokeObjectURL(recordedVideoUrl);
     recordedVideoUrl = null;
   }
-
   const canvasStream = canvasEl.captureStream(30);
-  const mimeTypes = [
-    "video/webm;codecs=vp9",
-    "video/webm;codecs=vp8",
-    "video/webm",
-  ];
+  const mimeTypes = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"];
   const selectedMime = mimeTypes.find((m) => MediaRecorder.isTypeSupported(m)) || "";
 
   try {
     mediaRecorder = selectedMime
       ? new MediaRecorder(canvasStream, { mimeType: selectedMime, videoBitsPerSecond: 8000000 })
       : new MediaRecorder(canvasStream);
-
     mediaRecorder.ondataavailable = (e) => {
       if (e.data && e.data.size > 0) recordedChunks.push(e.data);
     };
@@ -354,7 +450,6 @@ async function startCamera() {
       pose = new Pose({
         locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/pose/${file}`,
       });
-      // modelComplexity: 1 + higher confidence thresholds for accurate, non-twitching landmarks
       pose.setOptions({
         modelComplexity: 1,
         smoothLandmarks: true,
@@ -376,7 +471,6 @@ async function startCamera() {
 
     webcamEl.srcObject = rawStream;
     await webcamEl.play();
-
     isRecording = true;
     renderCompositeLoop();
     startCanvasRecording();
@@ -385,7 +479,6 @@ async function startCamera() {
       "Camera unavailable — click 'Finish Screening & Generate Report' for sample output.";
   }
 
-  // Unlimited stopwatch: runs until the user clicks Finish
   clearInterval(elapsedInterval);
   elapsedInterval = setInterval(() => {
     elapsedSeconds++;
@@ -401,7 +494,6 @@ function stopCameraAndRecording() {
       cancelAnimationFrame(animFrameId);
       animFrameId = null;
     }
-
     const finalizeHardwareStop = () => {
       if (rawStream) {
         rawStream.getTracks().forEach((t) => t.stop());
@@ -409,13 +501,10 @@ function stopCameraAndRecording() {
       }
       resolve();
     };
-
     if (mediaRecorder && mediaRecorder.state !== "inactive") {
       mediaRecorder.onstop = () => {
         const blob = new Blob(recordedChunks, { type: "video/webm" });
-        if (blob.size > 0) {
-          recordedVideoUrl = URL.createObjectURL(blob);
-        }
+        if (blob.size > 0) recordedVideoUrl = URL.createObjectURL(blob);
         finalizeHardwareStop();
       };
       mediaRecorder.stop();
@@ -426,6 +515,7 @@ function stopCameraAndRecording() {
 }
 
 function styleRiskBadge(badgeEl, riskLevel) {
+  currentRiskLevel = riskLevel;
   badgeEl.textContent = riskLevel;
   if (riskLevel === "HIGH RISK") {
     badgeEl.style.background = "rgba(239, 68, 68, 0.16)";
@@ -442,7 +532,6 @@ function styleRiskBadge(badgeEl, riskLevel) {
   }
 }
 
-// Render interactive-looking kinematic curve on Results canvas
 function renderAngleChart(history) {
   const chart = document.getElementById("angle-chart");
   const ctx = chart.getContext("2d");
@@ -450,7 +539,6 @@ function renderAngleChart(history) {
   const h = chart.height;
   ctx.clearRect(0, 0, w, h);
 
-  // Subtle horizontal gridlines
   ctx.strokeStyle = "rgba(255,255,255,0.06)";
   ctx.lineWidth = 1;
   [0.25, 0.5, 0.75].forEach((ratio) => {
@@ -477,7 +565,6 @@ function renderAngleChart(history) {
 
   const stepX = w / Math.max(1, data.length - 1);
 
-  // Plot Knee Flexion (Cyan, range 40° to 185°)
   ctx.beginPath();
   ctx.strokeStyle = "#38bdf8";
   ctx.lineWidth = 2.5;
@@ -490,7 +577,6 @@ function renderAngleChart(history) {
   });
   ctx.stroke();
 
-  // Plot Knee Valgus Drift (Orange, range 0° to 35°)
   ctx.beginPath();
   ctx.strokeStyle = "#ff5722";
   ctx.lineWidth = 2.5;
@@ -545,11 +631,57 @@ function populateClinicalTable(kneeAngle, asymmetry, flexionAngle, trunkLean) {
     .join("");
 }
 
+// Fetch Plain-Word Step-by-Step Exercise Guide from GET /exercises
+async function renderStepByStepExercises(movement, kneeAngle, asymmetry) {
+  const container = document.getElementById("exercise-cards");
+  const targetIds =
+    kneeAngle >= 12
+      ? ["glute-bridge", "side-lying-leg-raise", "slow-squat"]
+      : asymmetry >= 8
+      ? ["single-leg-balance", "step-down", "glute-bridge"]
+      : movement === "jump"
+      ? ["soft-landing-practice", "wall-sit", "calf-raise"]
+      : ["slow-squat", "wall-sit", "single-leg-balance"];
+
+  try {
+    const res = await fetch(`${API_BASE_URL}/exercises`);
+    if (!res.ok) throw new Error("Exercises endpoint unavailable");
+    const library = await res.json();
+
+    container.innerHTML = targetIds
+      .map((id) => {
+        const ex = library[id];
+        if (!ex) return "";
+        return `
+          <div style="background:rgba(7,9,14,0.65);border:1px solid var(--border);border-radius:12px;padding:0.95rem;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.45rem;flex-wrap:wrap;gap:0.4rem;">
+              <strong style="color:var(--text);font-size:0.95rem;">${ex.name}</strong>
+              <span class="mono-tag" style="color:var(--cyan);">${ex.sets} · Helps with ${ex.helps_with}</span>
+            </div>
+            <ol style="padding-left:1.25rem;color:var(--muted);font-size:0.86rem;line-height:1.55;display:grid;gap:0.3rem;">
+              ${ex.steps.map((s) => `<li>${s}</li>`).join("")}
+            </ol>
+          </div>`;
+      })
+      .join("");
+  } catch (_) {
+    container.innerHTML = `
+      <div style="background:rgba(7,9,14,0.65);border:1px solid var(--border);border-radius:12px;padding:0.95rem;">
+        <strong style="color:var(--text);">Glute Bridge (3 sets of 12)</strong>
+        <ol style="padding-left:1.25rem;color:var(--muted);font-size:0.86rem;margin-top:0.4rem;">
+          <li>Lie on your back with knees bent and feet flat on the floor.</li>
+          <li>Push through your heels and lift your hips until your body is a straight line.</li>
+          <li>Hold for 2 seconds, then lower slowly.</li>
+        </ol>
+      </div>`;
+  }
+}
+
 async function generateReport(useLiveMetrics) {
   await stopCameraAndRecording();
 
   const movement = movementSelect.value;
-  const athleteName = athleteInput.value.trim() || "Athlete";
+  const athleteName = athleteInput.value.trim() || currentUser.full_name;
   const titles = {
     squat: "BODYWEIGHT SQUAT BIOMECHANICAL REPORT",
     jump: "DROP JUMP LANDING BIOMECHANICAL REPORT",
@@ -594,7 +726,7 @@ async function generateReport(useLiveMetrics) {
 
   const asymmetry = Math.abs(leftPct - rightPct);
   document.getElementById("report-meta-line").textContent =
-    `Subject: ${athleteName} · Duration: ${durationText} · ${reps} Rep(s) Analyzed · ${sessionStats.framesTracked || 180} Frames`;
+    `Subject: ${athleteName} (${currentUser.user_id}) · Duration: ${durationText} · ${reps} Rep(s) Analyzed`;
 
   document.getElementById("metric-knee").textContent = `${kneeAngle}°`;
   document.getElementById("metric-balance").textContent = `${leftPct}% / ${rightPct}%`;
@@ -603,10 +735,10 @@ async function generateReport(useLiveMetrics) {
 
   renderAngleChart(useLiveMetrics ? sessionStats.angleHistory : []);
   populateClinicalTable(kneeAngle, asymmetry, flexionAngle, trunkLean);
+  await renderStepByStepExercises(movement, kneeAngle, asymmetry);
 
   const badgeEl = document.getElementById("risk-badge");
 
-  // Send measured angles to FastAPI backend (POST /analyze) — backend stays untouched
   try {
     const response = await fetch(`${API_BASE_URL}/analyze`, {
       method: "POST",
@@ -631,9 +763,6 @@ async function generateReport(useLiveMetrics) {
     document.getElementById("metric-trunk-note").textContent =
       trunkLean > 30 ? "Excessive forward torso lean" : "Neutral upright trunk control";
     document.getElementById("advice-text").textContent = report.advice;
-    document.getElementById("exercise-list").innerHTML = report.exercises
-      .map((ex) => `<li>${ex}</li>`)
-      .join("");
   } catch (err) {
     const fallbackRisk =
       kneeAngle >= 18 || asymmetry >= 16
@@ -652,40 +781,36 @@ async function generateReport(useLiveMetrics) {
     document.getElementById("metric-trunk-note").textContent =
       trunkLean > 30 ? "Excessive forward torso lean" : "Neutral upright trunk control";
     document.getElementById("advice-text").textContent =
-      `Your peak knee cave-in reached ${kneeAngle}° with a ${leftPct}/${rightPct} balance split and ${trunkLean}° trunk lean. Strengthening hip abductors and practicing controlled knee alignment will reduce ACL and patellar strain over the next 2 weeks.`;
-    document.getElementById("exercise-list").innerHTML = [
-      "Glute Bridges — 3 sets × 12 reps (keep knees aligned with toes)",
-      "Slow Eccentric Squats — 3 sets × 8 reps (3-second controlled descent)",
-      "Single-Leg Balance Hold — 3 sets × 30 seconds per leg",
-    ]
-      .map((ex) => `<li>${ex}</li>`)
-      .join("");
+      `Your peak knee cave-in reached ${kneeAngle}° with a ${leftPct}/${rightPct} balance split and ${trunkLean}° trunk lean. Follow the step-by-step exercises below over the next 2 weeks to build hip and knee control.`;
   }
 
   document.getElementById("qa-answer").classList.add("hidden");
   showScreen("results");
 }
 
-// Interactive Athlete Follow-Up Q&A Handler
-function answerCoachQuestion(question) {
+// Call POST /followup (Person B Gemini Follow-Up Endpoint)
+async function answerCoachQuestion(question) {
   const ansEl = document.getElementById("qa-answer");
-  const q = question.toLowerCase();
-  let reply =
-    "Focus on slow, controlled reps where your kneecap tracks directly over your second and third toes. Re-test in 7 days to track your angle improvement.";
-
-  if (q.includes("cave") || q.includes("valgus") || q.includes("risk")) {
-    reply =
-      "Dynamic knee valgus (inward knee collapse) places high rotational stress on the ACL and patellofemoral joint. Strengthening the gluteus medius stabilizes the femur so your knee stays aligned on landings.";
-  } else if (q.includes("play") || q.includes("sport") || q.includes("train")) {
-    reply =
-      "If you are pain-free and flagged Low or Moderate Risk, you can continue training while adding the 10-minute corrective block before practice. If flagged High Risk or experiencing sharp joint pain, pause high-impact jumping and consult a physiotherapist.";
-  } else if (q.includes("warm")) {
-    reply =
-      "Spend 5 minutes doing banded lateral walks, 2 sets of 10 glute bridges, and 5 slow tempo bodyweight squats before jumping or sprinting to activate hip stabilizers.";
-  }
-
-  ansEl.textContent = reply;
+  ansEl.textContent = "Thinking...";
   ansEl.classList.remove("hidden");
+
+  try {
+    const res = await fetch(`${API_BASE_URL}/followup`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        question,
+        risk_level: currentRiskLevel,
+        movement: movementSelect.value,
+        language: langSelect.value,
+      }),
+    });
+    const data = await res.json();
+    ansEl.textContent = data.answer;
+  } catch (_) {
+    ansEl.textContent =
+      "I can't answer that right now. If you feel pain or are unsure, stop the exercise and see a physiotherapist.";
+  }
 }
 
 // Event Listeners
