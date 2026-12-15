@@ -1,4 +1,17 @@
-const API_BASE_URL = "http://127.0.0.1:8000";
+// Auto-detect local vs cloud backend URL (supports ?api=https://your-backend.onrender.com)
+const urlApiOverride = new URLSearchParams(window.location.search).get("api");
+if (urlApiOverride) {
+  localStorage.setItem("SAFELANCING_API_URL", urlApiOverride.replace(/\/$/, ""));
+}
+const DEFAULT_CLOUD_API = ""; // Paste your Render URL here once deployed (e.g. "https://safelanding-api.onrender.com")
+const isLocalHost =
+  window.location.hostname === "127.0.0.1" ||
+  window.location.hostname === "localhost" ||
+  window.location.protocol === "file:";
+
+const API_BASE_URL =
+  localStorage.getItem("SAFELANCING_API_URL") ||
+  (isLocalHost ? "http://127.0.0.1:8000" : DEFAULT_CLOUD_API || "http://127.0.0.1:8000");
 
 const screens = {
   admin: document.getElementById("screen-admin"),
@@ -56,8 +69,8 @@ let sessionStats = {};
 function resetSessionStats() {
   sessionStats = {
     framesTracked: 0,
-    maxValgusDeviation: 0,
-    minKneeFlexion: 180,
+    maxCaveInAngle: 0,
+    minKneeBend: 180,
     maxTrunkLean: 0,
     leftHipDropSum: 0,
     rightHipDropSum: 0,
@@ -71,7 +84,7 @@ async function checkBackendHealth() {
   try {
     const res = await fetch(`${API_BASE_URL}/`);
     if (res.ok) {
-      backendBadge.textContent = "● FastAPI AI Engine Online";
+      backendBadge.textContent = "● AI Coach Online";
       backendBadge.className = "backend-badge online";
       return;
     }
@@ -100,7 +113,7 @@ function enterAppAsUser(userObj) {
 }
 
 // ==========================================
-// ADMIN PORTAL (PROTECTED BY PASSWORD)
+// ADMIN PORTAL
 // ==========================================
 async function fetchAdminAccounts(pw) {
   const errEl = document.getElementById("admin-error");
@@ -173,8 +186,7 @@ document.getElementById("btn-open-admin").addEventListener("click", () => {
 
 document.getElementById("btn-unlock-admin").addEventListener("click", () => {
   const pw = document.getElementById("admin-password-input").value;
-  if (!pw) return;
-  fetchAdminAccounts(pw);
+  if (pw) fetchAdminAccounts(pw);
 });
 
 document.getElementById("admin-password-input").addEventListener("keydown", (e) => {
@@ -272,7 +284,7 @@ document.getElementById("btn-switch-account").addEventListener("click", () => {
 });
 
 // ==========================================
-// BIOMECHANICAL POSE ENGINE & REPORT
+// 3D KNEE BEND VS. FRONTAL KNEE CAVE-IN MATH
 // ==========================================
 function formatDuration(sec) {
   const m = String(Math.floor(sec / 60)).padStart(2, "0");
@@ -306,12 +318,29 @@ async function speakCue(text, useElevenLabs = false) {
   }
 }
 
-function calculateAngle(a, b, c) {
-  const radians =
-    Math.atan2(c.y - b.y, c.x - b.x) - Math.atan2(a.y - b.y, a.x - b.x);
-  let angle = Math.abs((radians * 180.0) / Math.PI);
-  if (angle > 180.0) angle = 360.0 - angle;
-  return angle;
+// 3D angle using poseWorldLandmarks (x, y, z in meters) so deep squats measure true flexion
+function calculateAngle3D(a, b, c) {
+  const v1 = { x: a.x - b.x, y: a.y - b.y, z: (a.z || 0) - (b.z || 0) };
+  const v2 = { x: c.x - b.x, y: c.y - b.y, z: (c.z || 0) - (b.z || 0) };
+  const dot = v1.x * v2.x + v1.y * v2.y + v1.z * v2.z;
+  const mag1 = Math.hypot(v1.x, v1.y, v1.z);
+  const mag2 = Math.hypot(v2.x, v2.y, v2.z);
+  if (mag1 < 1e-6 || mag2 < 1e-6) return 180;
+  const cosTheta = Math.max(-1, Math.min(1, dot / (mag1 * mag2)));
+  return (Math.acos(cosTheta) * 180.0) / Math.PI;
+}
+
+// Medial knee cave-in: how far the knee sits INWARD of the hip-to-ankle line (in degrees)
+function calculateMedialCaveInDeg(hip, knee, ankle, isLeftLeg) {
+  const dy = ankle.y - hip.y;
+  if (Math.abs(dy) < 0.05) return 0;
+  const t = Math.max(0, Math.min(1, (knee.y - hip.y) / dy));
+  const lineXAtKnee = hip.x + t * (ankle.x - hip.x);
+  // In image coordinates, body midline sits between left hip (larger x) and right hip (smaller x)
+  const inwardShift = isLeftLeg ? lineXAtKnee - knee.x : knee.x - lineXAtKnee;
+  if (inwardShift <= 0) return 0; // Knee is aligned or pushed outward (healthy)
+  const shinLen = Math.hypot(ankle.x - knee.x, ankle.y - knee.y) || 0.2;
+  return Math.min(45, (Math.atan2(inwardShift, shinLen) * 180.0) / Math.PI);
 }
 
 function smoothLandmarksEMA(rawLandmarks) {
@@ -343,9 +372,10 @@ function smoothLandmarksEMA(rawLandmarks) {
 function onPoseResults(results) {
   isSendingFrame = false;
   const lm = smoothLandmarksEMA(results.poseLandmarks || null);
+  const wlm = results.poseWorldLandmarks || lm;
 
-  if (lm) {
-    statusPill.textContent = "● 33-Point Skeleton Locked (EMA Stabilized)";
+  if (lm && wlm) {
+    statusPill.textContent = "● 33-Point Skeleton Locked";
     statusPill.style.color = "#22c55e";
 
     const lShoulder = lm[11], rShoulder = lm[12],
@@ -355,14 +385,18 @@ function onPoseResults(results) {
 
     if (lKnee.visibility > 0.55 && rKnee.visibility > 0.55 && lAnkle.visibility > 0.55) {
       sessionStats.framesTracked++;
-      const leftKneeAngle = calculateAngle(lHip, lKnee, lAnkle);
-      const rightKneeAngle = calculateAngle(rHip, rKnee, rAnkle);
-      const valgusDrift = Math.max(
-        Math.abs(180 - leftKneeAngle),
-        Math.abs(180 - rightKneeAngle)
-      );
-      const avgFlexion = (leftKneeAngle + rightKneeAngle) / 2;
 
+      // 1. True 3D Knee Bend (180° = standing straight, ~95° = deep squat)
+      const leftKneeBend = calculateAngle3D(wlm[23], wlm[25], wlm[27]);
+      const rightKneeBend = calculateAngle3D(wlm[24], wlm[26], wlm[28]);
+      const avgKneeBend = (leftKneeBend + rightKneeBend) / 2;
+
+      // 2. True Medial Knee Cave-In (inward deviation from hip-ankle line)
+      const leftCaveIn = calculateMedialCaveInDeg(lHip, lKnee, lAnkle, true);
+      const rightCaveIn = calculateMedialCaveInDeg(rHip, rKnee, rAnkle, false);
+      const peakFrameCaveIn = Math.max(leftCaveIn, rightCaveIn);
+
+      // 3. Torso Forward Lean
       const midShoulderX = (lShoulder.x + rShoulder.x) / 2;
       const midShoulderY = (lShoulder.y + rShoulder.y) / 2;
       const midHipX = (lHip.x + rHip.x) / 2;
@@ -374,25 +408,25 @@ function onPoseResults(results) {
         )
       );
 
-      hudValgus.textContent = `${valgusDrift.toFixed(1)}°`;
+      hudValgus.textContent = `${peakFrameCaveIn.toFixed(1)}°`;
       hudValgus.style.color =
-        valgusDrift >= 18 ? "#ef4444" : valgusDrift >= 10 ? "#f59e0b" : "#22c55e";
-      hudFlex.textContent = `${Math.round(avgFlexion)}°`;
+        peakFrameCaveIn >= 18 ? "#ef4444" : peakFrameCaveIn >= 10 ? "#f59e0b" : "#22c55e";
+      hudFlex.textContent = `${Math.round(avgKneeBend)}°`;
       hudTrunk.textContent = `${trunkLean}°`;
 
-      if (avgFlexion < 145 && !sessionStats.inSquatPhase) {
+      if (avgKneeBend < 145 && !sessionStats.inSquatPhase) {
         sessionStats.inSquatPhase = true;
-      } else if (avgFlexion > 165 && sessionStats.inSquatPhase) {
+      } else if (avgKneeBend > 165 && sessionStats.inSquatPhase) {
         sessionStats.inSquatPhase = false;
         sessionStats.repCount++;
         hudReps.textContent = sessionStats.repCount;
       }
 
-      if (valgusDrift > sessionStats.maxValgusDeviation && valgusDrift < 65) {
-        sessionStats.maxValgusDeviation = valgusDrift;
+      if (peakFrameCaveIn > sessionStats.maxCaveInAngle && peakFrameCaveIn < 45) {
+        sessionStats.maxCaveInAngle = peakFrameCaveIn;
       }
-      if (avgFlexion < sessionStats.minKneeFlexion && avgFlexion > 45) {
-        sessionStats.minKneeFlexion = avgFlexion;
+      if (avgKneeBend < sessionStats.minKneeBend && avgKneeBend > 45) {
+        sessionStats.minKneeBend = avgKneeBend;
       }
       if (trunkLean > sessionStats.maxTrunkLean) {
         sessionStats.maxTrunkLean = trunkLean;
@@ -403,13 +437,13 @@ function onPoseResults(results) {
 
       if (sessionStats.framesTracked % 4 === 0 && sessionStats.angleHistory.length < 120) {
         sessionStats.angleHistory.push({
-          valgus: Number(valgusDrift.toFixed(1)),
-          flexion: Math.round(avgFlexion),
+          caveIn: Number(peakFrameCaveIn.toFixed(1)),
+          bend: Math.round(avgKneeBend),
         });
       }
 
-      if (valgusDrift > 18 && sessionStats.framesTracked % 55 === 0) {
-        speakCue("Keep your knees pushed outward over your toes!");
+      if (peakFrameCaveIn > 18 && sessionStats.framesTracked % 55 === 0) {
+        speakCue("Keep your knees pushed outward over your middle toes!");
       }
     }
   } else {
@@ -458,9 +492,9 @@ function renderCompositeLoop() {
     if (smoothedLandmarks) {
       const lineScale = Math.max(3, Math.round(vw / 320));
       const dotScale = Math.max(5, Math.round(vw / 220));
-      const currentValgus = parseFloat(hudValgus.textContent) || 0;
+      const currentCaveIn = parseFloat(hudValgus.textContent) || 0;
       const kneeColor =
-        currentValgus >= 18 ? "#ef4444" : currentValgus >= 10 ? "#f59e0b" : "#22c55e";
+        currentCaveIn >= 18 ? "#ef4444" : currentCaveIn >= 10 ? "#f59e0b" : "#22c55e";
 
       drawConnectors(ctx, smoothedLandmarks, POSE_CONNECTIONS, {
         color: "#38bdf8",
@@ -522,7 +556,7 @@ async function startCamera() {
   hudTrunk.textContent = "0°";
 
   showScreen("camera");
-  statusPill.textContent = "● Loading Precision Pose Model...";
+  statusPill.textContent = "● Loading 3D Pose Model...";
   speakCue("Step back 2 meters. Perform your reps at your own pace, then click Finish.");
 
   try {
@@ -542,8 +576,8 @@ async function startCamera() {
     rawStream = await navigator.mediaDevices.getUserMedia({
       video: {
         facingMode: "user",
-        width: { ideal: 3840 },
-        height: { ideal: 2160 },
+        width: { ideal: 1920 },
+        height: { ideal: 1080 },
         frameRate: { ideal: 60, min: 30 },
       },
       audio: false,
@@ -556,7 +590,7 @@ async function startCamera() {
     startCanvasRecording();
   } catch (err) {
     captionEl.textContent =
-      "Camera unavailable — click 'Finish Screening & Generate Report' for sample output.";
+      "Camera unavailable — click 'Finish Check & See Results' for sample output.";
   }
 
   clearInterval(elapsedInterval);
@@ -632,15 +666,15 @@ function renderAngleChart(history) {
     history.length >= 4
       ? history
       : [
-          { flexion: 175, valgus: 3.1 },
-          { flexion: 152, valgus: 6.4 },
-          { flexion: 118, valgus: 12.8 },
-          { flexion: 104, valgus: 14.2 },
-          { flexion: 132, valgus: 9.5 },
-          { flexion: 172, valgus: 3.8 },
-          { flexion: 148, valgus: 7.1 },
-          { flexion: 108, valgus: 13.6 },
-          { flexion: 174, valgus: 3.2 },
+          { bend: 175, caveIn: 2.1 },
+          { bend: 150, caveIn: 5.4 },
+          { bend: 112, caveIn: 11.8 },
+          { bend: 98, caveIn: 13.4 },
+          { bend: 128, caveIn: 8.5 },
+          { bend: 172, caveIn: 2.8 },
+          { bend: 145, caveIn: 6.1 },
+          { bend: 102, caveIn: 12.6 },
+          { bend: 174, caveIn: 2.2 },
         ];
 
   const stepX = w / Math.max(1, data.length - 1);
@@ -650,7 +684,7 @@ function renderAngleChart(history) {
   ctx.lineWidth = 2.5;
   data.forEach((pt, i) => {
     const x = i * stepX;
-    const norm = Math.min(1, Math.max(0, (pt.flexion - 40) / 145));
+    const norm = Math.min(1, Math.max(0, (pt.bend - 40) / 145));
     const y = h - 18 - norm * (h - 36);
     if (i === 0) ctx.moveTo(x, y);
     else ctx.lineTo(x, y);
@@ -662,7 +696,7 @@ function renderAngleChart(history) {
   ctx.lineWidth = 2.5;
   data.forEach((pt, i) => {
     const x = i * stepX;
-    const norm = Math.min(1, Math.max(0, pt.valgus / 35));
+    const norm = Math.min(1, Math.max(0, pt.caveIn / 30));
     const y = h - 18 - norm * (h - 36);
     if (i === 0) ctx.moveTo(x, y);
     else ctx.lineTo(x, y);
@@ -670,31 +704,31 @@ function renderAngleChart(history) {
   ctx.stroke();
 }
 
-function populateClinicalTable(kneeAngle, asymmetry, flexionAngle, trunkLean) {
+function populateClinicalTable(caveInAngle, hipLeanDelta, bendAngle, trunkLean) {
   const rows = [
     {
-      param: "Frontal Knee Valgus (Cave-In)",
-      val: `${kneeAngle}°`,
+      param: "Inward Knee Drift (Cave-In)",
+      val: `${caveInAngle}°`,
       ref: "< 10.0°",
-      status: kneeAngle >= 18 ? ["High Strain", "status-high"] : kneeAngle >= 10 ? ["Mild Drift", "status-warn"] : ["Optimal", "status-ok"],
+      status: caveInAngle >= 18 ? ["High Drift", "status-high"] : caveInAngle >= 10 ? ["Mild Drift", "status-warn"] : ["Straight Line", "status-ok"],
     },
     {
-      param: "Bilateral Pelvic / Load Asymmetry",
-      val: `${asymmetry}% delta`,
-      ref: "< 8% delta",
-      status: asymmetry >= 16 ? ["Imbalanced", "status-high"] : asymmetry >= 8 ? ["Slight Shift", "status-warn"] : ["Symmetric", "status-ok"],
+      param: "Side-to-Side Hip Tilt",
+      val: `${hipLeanDelta}% tilt`,
+      ref: "< 8% tilt",
+      status: hipLeanDelta >= 16 ? ["Uneven Hips", "status-high"] : hipLeanDelta >= 8 ? ["Slight Tilt", "status-warn"] : ["Level Hips", "status-ok"],
     },
     {
-      param: "Eccentric Knee Flexion Depth",
-      val: `${flexionAngle}°`,
-      ref: "95° – 135°",
-      status: flexionAngle > 148 ? ["Stiff Landing", "status-warn"] : ["Good Absorption", "status-ok"],
+      param: "Deepest Knee Bend (3D)",
+      val: `${bendAngle}°`,
+      ref: "90° – 135°",
+      status: bendAngle > 148 ? ["Shallow Bend", "status-warn"] : ["Good Depth", "status-ok"],
     },
     {
-      param: "Trunk Forward Inclination",
+      param: "Forward Torso Lean",
       val: `${trunkLean}°`,
       ref: "< 25°",
-      status: trunkLean > 30 ? ["Excessive Lean", "status-warn"] : ["Controlled", "status-ok"],
+      status: trunkLean > 30 ? ["Too Far Forward", "status-warn"] : ["Steady Posture", "status-ok"],
     },
   ];
 
@@ -711,12 +745,12 @@ function populateClinicalTable(kneeAngle, asymmetry, flexionAngle, trunkLean) {
     .join("");
 }
 
-async function renderStepByStepExercises(movement, kneeAngle, asymmetry) {
+async function renderStepByStepExercises(movement, caveInAngle, hipLeanDelta) {
   const container = document.getElementById("exercise-cards");
   const targetIds =
-    kneeAngle >= 12
+    caveInAngle >= 12
       ? ["glute-bridge", "side-lying-leg-raise", "slow-squat"]
-      : asymmetry >= 8
+      : hipLeanDelta >= 8
       ? ["single-leg-balance", "step-down", "glute-bridge"]
       : movement === "jump"
       ? ["soft-landing-practice", "wall-sit", "calf-raise"]
@@ -737,9 +771,10 @@ async function renderStepByStepExercises(movement, kneeAngle, asymmetry) {
               <strong style="color:var(--text);font-size:0.95rem;">${ex.name}</strong>
               <span class="mono-tag" style="color:var(--cyan);">${ex.sets} · Helps with ${ex.helps_with}</span>
             </div>
-            <ol style="padding-left:1.25rem;color:var(--muted);font-size:0.86rem;line-height:1.55;display:grid;gap:0.3rem;">
+            <ol style="padding-left:1.25rem;color:var(--muted);font-size:0.86rem;line-height:1.55;display:grid;gap:0.3rem;margin-bottom:0.55rem;">
               ${ex.steps.map((s) => `<li>${s}</li>`).join("")}
             </ol>
+            <p style="font-size:0.8rem;color:#f59e0b;margin:0;">⚠️ <strong>Safety:</strong> ${ex.safety || "Move slowly and stop if you feel any joint pain."}</p>
           </div>`;
       })
       .join("");
@@ -752,7 +787,40 @@ async function renderStepByStepExercises(movement, kneeAngle, asymmetry) {
           <li>Push through your heels and lift your hips until your body is a straight line.</li>
           <li>Hold for 2 seconds, then lower slowly.</li>
         </ol>
+        <p style="font-size:0.8rem;color:#f59e0b;margin-top:0.4rem;">⚠️ <strong>Safety:</strong> Keep your lower back relaxed; stop if you feel pinching.</p>
       </div>`;
+  }
+}
+
+async function recordSessionTrend(movement, riskLevel, caveInAngle, leftHipPct, rightHipPct, bendAngle) {
+  const trendText = document.getElementById("trend-text");
+  const trendTag = document.getElementById("trend-count-tag");
+  try {
+    const res = await fetch(`${API_BASE_URL}/sessions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        user_id: currentUser.user_id,
+        movement,
+        valgus_angle: caveInAngle,
+        left_pct: leftHipPct,
+        right_pct: rightHipPct,
+        knee_flexion: bendAngle,
+        risk_level: riskLevel,
+      }),
+    });
+    if (!res.ok) throw new Error("Trend endpoint unavailable");
+    const data = await res.json();
+    const count = (data.sessions && data.sessions.length) || 1;
+    trendTag.textContent = `Test #${count}`;
+    if (data.trend && data.trend.summary) {
+      trendText.textContent = data.trend.summary;
+    } else {
+      trendText.textContent = "Baseline test saved! Complete a second test of this movement to see how your knee control improves.";
+    }
+  } catch (_) {
+    trendTag.textContent = "Local Session";
+    trendText.textContent = "Connect to the backend server to track your progress across multiple sessions.";
   }
 }
 
@@ -762,9 +830,9 @@ async function generateReport(useLiveMetrics) {
   const movement = movementSelect.value;
   const athleteName = athleteInput.value.trim() || currentUser.full_name;
   const titles = {
-    squat: "BODYWEIGHT SQUAT BIOMECHANICAL REPORT",
-    jump: "DROP JUMP LANDING BIOMECHANICAL REPORT",
-    "single-leg": "SINGLE-LEG SQUAT STABILITY REPORT",
+    squat: "BODYWEIGHT SQUAT MOVEMENT REPORT",
+    jump: "DROP JUMP LANDING MOVEMENT REPORT",
+    "single-leg": "SINGLE-LEG SQUAT MOVEMENT REPORT",
   };
   document.getElementById("result-movement-label").textContent = titles[movement];
 
@@ -780,43 +848,44 @@ async function generateReport(useLiveMetrics) {
     replayContainer.classList.add("hidden");
   }
 
-  let kneeAngle, leftPct, rightPct, flexionAngle, trunkLean, reps, durationText;
+  let caveInAngle, leftHipPct, rightHipPct, bendAngle, trunkLean, reps, durationText;
 
   if (useLiveMetrics && sessionStats.framesTracked > 12) {
-    kneeAngle = parseFloat(sessionStats.maxValgusDeviation.toFixed(1));
-    flexionAngle = Math.round(sessionStats.minKneeFlexion);
+    caveInAngle = parseFloat(sessionStats.maxCaveInAngle.toFixed(1));
+    bendAngle = Math.round(sessionStats.minKneeBend);
     trunkLean = sessionStats.maxTrunkLean;
     reps = Math.max(1, sessionStats.repCount);
     durationText = formatDuration(elapsedSeconds);
 
     const totalY = sessionStats.leftHipDropSum + sessionStats.rightHipDropSum;
     const rawDiff = ((sessionStats.leftHipDropSum - sessionStats.rightHipDropSum) / totalY) * 100;
-    leftPct = Math.min(65, Math.max(35, Math.round(50 + rawDiff * 8)));
-    rightPct = 100 - leftPct;
+    leftHipPct = Math.min(65, Math.max(35, Math.round(50 + rawDiff * 8)));
+    rightHipPct = 100 - leftHipPct;
   } else {
-    kneeAngle = movement === "jump" ? 16.8 : 14.2;
-    leftPct = 55;
-    rightPct = 45;
-    flexionAngle = movement === "jump" ? 152 : 124;
+    caveInAngle = movement === "jump" ? 15.4 : 13.2;
+    leftHipPct = 54;
+    rightHipPct = 46;
+    bendAngle = movement === "jump" ? 148 : 104;
     trunkLean = 18;
     reps = 3;
     durationText = "00:12";
   }
 
-  const asymmetry = Math.abs(leftPct - rightPct);
+  const hipLeanDelta = Math.abs(leftHipPct - rightHipPct);
   document.getElementById("report-meta-line").textContent =
-    `Subject: ${athleteName} (${currentUser.user_id}) · Duration: ${durationText} · ${reps} Rep(s) Analyzed`;
+    `Subject: ${athleteName} (${currentUser.user_id}) · Duration: ${durationText} · ${reps} Rep(s) Checked`;
 
-  document.getElementById("metric-knee").textContent = `${kneeAngle}°`;
-  document.getElementById("metric-balance").textContent = `${leftPct}% / ${rightPct}%`;
-  document.getElementById("metric-stiffness").textContent = `${flexionAngle}°`;
+  document.getElementById("metric-knee").textContent = `${caveInAngle}°`;
+  document.getElementById("metric-balance").textContent = `${leftHipPct}% / ${rightHipPct}%`;
+  document.getElementById("metric-stiffness").textContent = `${bendAngle}°`;
   document.getElementById("metric-trunk").textContent = `${trunkLean}°`;
 
   renderAngleChart(useLiveMetrics ? sessionStats.angleHistory : []);
-  populateClinicalTable(kneeAngle, asymmetry, flexionAngle, trunkLean);
-  await renderStepByStepExercises(movement, kneeAngle, asymmetry);
+  populateClinicalTable(caveInAngle, hipLeanDelta, bendAngle, trunkLean);
+  await renderStepByStepExercises(movement, caveInAngle, hipLeanDelta);
 
   const badgeEl = document.getElementById("risk-badge");
+  let finalRisk = "MODERATE RISK";
 
   try {
     const response = await fetch(`${API_BASE_URL}/analyze`, {
@@ -824,44 +893,50 @@ async function generateReport(useLiveMetrics) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         movement,
-        valgus_angle: kneeAngle,
-        left_pct: leftPct,
-        right_pct: rightPct,
-        knee_flexion: flexionAngle,
+        valgus_angle: caveInAngle,
+        left_pct: leftHipPct,
+        right_pct: rightHipPct,
+        knee_flexion: bendAngle,
         language: langSelect.value,
       }),
     });
 
     if (!response.ok) throw new Error("Backend returned non-200");
     const report = await response.json();
+    finalRisk = report.risk_level;
 
-    styleRiskBadge(badgeEl, report.risk_level);
-    document.getElementById("metric-knee-note").textContent = report.knee_note;
-    document.getElementById("metric-balance-note").textContent = report.balance_note;
-    document.getElementById("metric-stiffness-note").textContent = report.stiffness_note;
+    styleRiskBadge(badgeEl, finalRisk);
+    document.getElementById("metric-knee-note").textContent =
+      caveInAngle >= 10 ? "Knees drifted inward during bend" : "Knees stayed lined up with toes";
+    document.getElementById("metric-balance-note").textContent =
+      hipLeanDelta >= 8 ? `${hipLeanDelta}% side-to-side hip tilt` : "Hips stayed level side-to-side";
+    document.getElementById("metric-stiffness-note").textContent =
+      bendAngle > 145 ? "Shallow bend — bend knees deeper" : "Deep, smooth knee bend";
     document.getElementById("metric-trunk-note").textContent =
-      trunkLean > 30 ? "Excessive forward torso lean" : "Neutral upright trunk control";
+      trunkLean > 30 ? "Upper body leaned too far forward" : "Steady upright upper body";
     document.getElementById("advice-text").textContent = report.advice;
   } catch (err) {
-    const fallbackRisk =
-      kneeAngle >= 18 || asymmetry >= 16
+    finalRisk =
+      caveInAngle >= 18 || hipLeanDelta >= 16
         ? "HIGH RISK"
-        : kneeAngle >= 10 || asymmetry >= 8
+        : caveInAngle >= 10 || hipLeanDelta >= 8
         ? "MODERATE RISK"
         : "LOW RISK";
 
-    styleRiskBadge(badgeEl, fallbackRisk);
+    styleRiskBadge(badgeEl, finalRisk);
     document.getElementById("metric-knee-note").textContent =
-      kneeAngle >= 12 ? "Inward knee drift detected during bend" : "Good knee-over-toe tracking";
+      caveInAngle >= 10 ? "Knees drifted inward during bend" : "Knees stayed lined up with toes";
     document.getElementById("metric-balance-note").textContent =
-      asymmetry >= 8 ? `${asymmetry}% side-to-side asymmetry` : "Balanced left/right load distribution";
+      hipLeanDelta >= 8 ? `${hipLeanDelta}% side-to-side hip tilt` : "Hips stayed level side-to-side";
     document.getElementById("metric-stiffness-note").textContent =
-      flexionAngle > 145 ? "Stiff landing — bend knees deeper" : "Healthy hip & knee shock absorption";
+      bendAngle > 145 ? "Shallow bend — bend knees deeper" : "Deep, smooth knee bend";
     document.getElementById("metric-trunk-note").textContent =
-      trunkLean > 30 ? "Excessive forward torso lean" : "Neutral upright trunk control";
+      trunkLean > 30 ? "Upper body leaned too far forward" : "Steady upright upper body";
     document.getElementById("advice-text").textContent =
-      `Your peak knee cave-in reached ${kneeAngle}° with a ${leftPct}/${rightPct} balance split and ${trunkLean}° trunk lean. Follow the step-by-step exercises below over the next 2 weeks to build hip and knee control.`;
+      `Your peak knee cave-in reached ${caveInAngle}° with a ${leftHipPct}/${rightHipPct} side-to-side hip tilt and a ${bendAngle}° knee bend. Practice the step-by-step exercises below 4 times a week to build stronger hip and knee control.`;
   }
+
+  await recordSessionTrend(movement, finalRisk, caveInAngle, leftHipPct, rightHipPct, bendAngle);
 
   document.getElementById("qa-answer").classList.add("hidden");
   showScreen("results");
@@ -877,7 +952,7 @@ async function answerCoachQuestion(question) {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        question,
+        question: question.slice(0, 500),
         risk_level: currentRiskLevel,
         movement: movementSelect.value,
         language: langSelect.value,
@@ -908,15 +983,22 @@ document.getElementById("btn-print-report").addEventListener("click", () => {
   window.print();
 });
 
+const qaInputEl = document.getElementById("qa-input");
+const qaCharCountEl = document.getElementById("qa-char-count");
+qaInputEl.addEventListener("input", () => {
+  qaCharCountEl.textContent = `${qaInputEl.value.length} / 500`;
+});
+
 document.getElementById("btn-ask-coach").addEventListener("click", () => {
-  const val = document.getElementById("qa-input").value.trim();
+  const val = qaInputEl.value.trim();
   if (val) answerCoachQuestion(val);
 });
 
 document.querySelectorAll(".chip-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
     const q = btn.getAttribute("data-q");
-    document.getElementById("qa-input").value = q;
+    qaInputEl.value = q;
+    qaCharCountEl.textContent = `${q.length} / 500`;
     answerCoachQuestion(q);
   });
 });
