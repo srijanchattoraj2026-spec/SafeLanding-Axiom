@@ -134,13 +134,58 @@ def login_user(req: LoginRequest):
     }
 
 
-@router.get("/accounts")
-def list_all_accounts(x_admin_key: Optional[str] = Header(default=None)):
+def _secret_matches(supplied: Optional[str], expected: str) -> bool:
+    if not supplied:
+        return False
+    return hmac.compare_digest(supplied.strip().encode("utf-8"), expected.encode("utf-8"))
+
+
+def _require_admin(x_admin_key: Optional[str], x_admin_password: Optional[str]) -> None:
+    """Allow access if X-Admin-Key matches ADMIN_KEY or X-Admin-Password matches
+    ADMIN_PASSWORD (both read from .env; there are no defaults).
+
+    503 if the secret for the credential being used is not configured,
+    401 if a configured secret does not match or no credential is sent.
+    """
     admin_key = os.getenv("ADMIN_KEY", "").strip()
-    if not admin_key:
+    admin_password = os.getenv("ADMIN_PASSWORD", "").strip()
+
+    if admin_key and _secret_matches(x_admin_key, admin_key):
+        return
+    if admin_password and _secret_matches(x_admin_password, admin_password):
+        return
+
+    supplied = [(x_admin_key, admin_key), (x_admin_password, admin_password)]
+    supplied = [(value, secret) for value, secret in supplied if value]
+    if supplied:
+        not_configured = all(not secret for _, secret in supplied)
+    else:
+        not_configured = not admin_key and not admin_password
+    if not_configured:
         raise HTTPException(status_code=503, detail="Admin access is not configured.")
-    if not x_admin_key or not hmac.compare_digest(x_admin_key.encode("utf-8"), admin_key.encode("utf-8")):
-        raise HTTPException(status_code=401, detail="Invalid or missing admin key.")
+    raise HTTPException(status_code=401, detail="Invalid or missing admin credentials.")
+
+
+class AdminVerifyRequest(BaseModel):
+    password: str
+
+
+@router.post("/admin/verify")
+def verify_admin(req: AdminVerifyRequest):
+    admin_password = os.getenv("ADMIN_PASSWORD", "").strip()
+    if not admin_password:
+        raise HTTPException(status_code=503, detail="Admin access is not configured.")
+    if not _secret_matches(req.password, admin_password):
+        raise HTTPException(status_code=403, detail="Invalid admin password.")
+    return {"status": "authorized"}
+
+
+@router.get("/accounts")
+def list_all_accounts(
+    x_admin_key: Optional[str] = Header(default=None),
+    x_admin_password: Optional[str] = Header(default=None),
+):
+    _require_admin(x_admin_key, x_admin_password)
 
     conn = get_db()
     rows = conn.execute(
