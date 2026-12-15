@@ -23,6 +23,12 @@ def setup_function():
         history.DATA_FILE.unlink()
 
 
+def teardown_function():
+    # Leave no test data behind after each test
+    if history.DATA_FILE.exists():
+        history.DATA_FILE.unlink()
+
+
 def test_first_test_has_no_trend():
     res = client.post("/sessions", json=make("asha", 19.0, 60, "HIGH RISK")).json()
     assert len(res["sessions"]) == 1

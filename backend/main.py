@@ -22,6 +22,7 @@ app.add_middleware(
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 ELEVENLABS_API_KEY = os.getenv("ELEVENLABS_API_KEY", "").strip()
+GEMINI_TIMEOUT_MS = 10_000  # google-genai HttpOptions.timeout is in milliseconds
 
 
 class AnalysisRequest(BaseModel):
@@ -64,7 +65,10 @@ def generate_gemini_coaching(req: AnalysisRequest, risk_level: str) -> Optional[
     prompt = (
         f"You are a sports physiotherapist assistant for SafeLanding. Never diagnose an injury. "
         f"Movement: {req.movement}. Peak knee cave-in (valgus): {req.valgus_angle}°. "
-        f"Left/Right balance: {req.left_pct}%/{req.right_pct}%. Min knee flexion: {req.knee_flexion}°. "
+        f"Left/Right side-to-side lean: {req.left_pct}%/{req.right_pct}% (from hip height: the higher "
+        f"number is the side the person leaned toward, with that hip dropping lower). This figure is a "
+        f"side-to-side lean, NOT body weight: never describe it as weight on a leg or as a weight split. "
+        f"Min knee flexion: {req.knee_flexion}°. "
         f"Risk level: {risk_level}. Write in {target_lang}.\n"
         f"Return ONLY valid JSON with keys: "
         f'"advice" (2 plain-language sentences explaining the movement fault and safety reminder) and '
@@ -73,11 +77,18 @@ def generate_gemini_coaching(req: AnalysisRequest, risk_level: str) -> Optional[
 
     try:
         from google import genai
-        client = genai.Client(api_key=GEMINI_API_KEY)
+        from google.genai import types
+        client = genai.Client(
+            api_key=GEMINI_API_KEY,
+            http_options=types.HttpOptions(timeout=GEMINI_TIMEOUT_MS),
+        )
         response = client.models.generate_content(
             model="gemini-2.5-flash",
             contents=prompt,
-            config={"response_mime_type": "application/json"},
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                http_options=types.HttpOptions(timeout=GEMINI_TIMEOUT_MS),
+            ),
         )
         import json
         return json.loads(response.text)
@@ -104,58 +115,74 @@ def analyze_movement(req: AnalysisRequest):
         risk_level = "LOW RISK"
 
     knee_note = (
-        "Significant inward knee collapse — high ACL/patellar load"
+        "Your knees fell a lot inward toward each other as you bent. This puts extra strain on your knees."
         if req.valgus_angle >= 18.0
-        else "Mild inward knee drift during bend"
+        else "Your knees drifted a little inward as you bent."
         if req.valgus_angle >= 10.0
-        else "Healthy knee-over-toe tracking"
+        else "Your knees stayed nicely in line over your toes."
     )
+    # left_pct/right_pct come from hip height: the higher number is the side
+    # whose hip sat lower, i.e. the side the person leaned toward.
+    lean_side = "left" if req.left_pct > req.right_pct else "right"
+    leaned = asymmetry >= 8
     balance_note = (
-        f"{asymmetry}% side-to-side load shift"
-        if asymmetry >= 8
-        else "Balanced bilateral load distribution"
+        f"You leaned toward your {lean_side} side as you moved, and your {lean_side} hip dropped lower than the other."
+        if leaned
+        else "You stayed level from side to side as you moved."
     )
     stiffness_note = (
-        "Stiff landing — bend knees deeper to absorb impact"
+        "You landed with fairly straight legs. Bend your knees more as you land to soften the impact."
         if req.knee_flexion > 145
-        else "Good hip and knee shock absorption"
+        else "You bent your hips and knees well to soften the landing."
     )
 
-    # 2. Try Gemini API for tailored coaching; fallback to deterministic physio rules
+    # 2. Try Gemini API for tailored coaching; fall back to fixed plain-word advice
     ai_output = generate_gemini_coaching(req, risk_level)
     if ai_output and "advice" in ai_output and "exercises" in ai_output:
         advice = ai_output["advice"]
         exercises = ai_output["exercises"]
     else:
+        knee_part = (
+            f"Your knees fell inward a lot ({req.valgus_angle}°)"
+            if req.valgus_angle >= 18.0
+            else f"Your knees drifted inward a little ({req.valgus_angle}°)"
+            if req.valgus_angle >= 10.0
+            else f"Your knees stayed well in line ({req.valgus_angle}°)"
+        )
+        lean_part = (
+            f"you leaned toward your {lean_side} side, with your {lean_side} hip dropping lower"
+            if leaned
+            else "you stayed level from side to side"
+        )
         if risk_level == "HIGH RISK":
             advice = (
-                f"High inward knee angle ({req.valgus_angle}°) and {req.left_pct}%/{req.right_pct}% "
-                f"side imbalance detected. Pause high-impact jumps and consult a physiotherapist if you feel pain."
+                f"{knee_part} and {lean_part}. Take a break from jumping and hard sports for now, "
+                f"do the gentle exercises below, and see a physiotherapist if anything hurts."
             )
             exercises = [
-                "Isometric Wall Sit with Band — 3 sets × 30 sec (press knees gently outward)",
-                "Glute Bridges — 3 sets × 12 reps (slow 2-second hold at top)",
-                "Supported Single-Leg Balance — 3 sets × 25 sec per leg",
+                "Wall Sit — 3 holds of 30 seconds (gently push your knees outward)",
+                "Hip Lift (Bridge) — 3 sets of 12 (hold 2 seconds at the top)",
+                "Single-Leg Balance, holding a chair — 3 holds of 25 seconds per leg",
             ]
         elif risk_level == "MODERATE RISK":
             advice = (
-                f"Your peak knee cave-in reached {req.valgus_angle}° with a {req.left_pct}/{req.right_pct} balance split. "
-                f"Strengthening hip abductors and practicing controlled knee alignment will reduce strain over the next 2 weeks."
+                f"{knee_part} and {lean_part}. Doing the exercises below for the next 2 weeks "
+                f"will make your hips stronger and help keep your knees in line and your hips level."
             )
             exercises = [
-                "Glute Bridges — 3 sets × 12 reps (keep knees aligned over toes)",
-                "Slow Eccentric Squats — 3 sets × 8 reps (3-second controlled descent)",
-                "Single-Leg Balance Hold — 3 sets × 30 seconds per leg",
+                "Hip Lift (Bridge) — 3 sets of 12 (keep your knees in line with your toes)",
+                "Slow Squat — 3 sets of 8 (take 3 seconds to go down)",
+                "Single-Leg Balance — 3 holds of 30 seconds per leg",
             ]
         else:
             advice = (
-                f"Solid overall alignment ({req.valgus_angle}° deviation, {req.left_pct}/{req.right_pct} balance). "
-                f"Keep building single-leg control and soft landing habits to stay injury-free."
+                f"{knee_part} and {lean_part}. Keep practicing balancing on one leg "
+                f"and landing softly to stay strong."
             )
             exercises = [
-                "Bodyweight Tempo Squats — 3 sets × 10 reps",
-                "Soft Stick Jump Landings — 3 sets × 6 reps (hold landing 2 sec)",
-                "Single-Leg Reach — 2 sets × 8 reps per side",
+                "Slow Squat — 3 sets of 10",
+                "Soft Landing Practice — 3 sets of 6 small hops (hold each landing for 2 seconds)",
+                "Stand on One Leg and Reach Forward — 2 sets of 8 per side",
             ]
 
     return AnalysisResponse(
