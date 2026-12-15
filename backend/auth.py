@@ -2,12 +2,13 @@ import sqlite3
 import hashlib
 import os
 from datetime import datetime
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Header
 from pydantic import BaseModel
 
 router = APIRouter(prefix="/auth", tags=["accounts"])
 
 DB_PATH = os.path.join(os.path.dirname(__file__), "safelanding_users.db")
+ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "AXIOM")
 
 
 def get_db():
@@ -43,6 +44,10 @@ class RegisterRequest(BaseModel):
 
 class LoginRequest(BaseModel):
     email: str
+    password: str
+
+
+class AdminVerifyRequest(BaseModel):
     password: str
 
 
@@ -100,8 +105,18 @@ def login_user(req: LoginRequest):
     }
 
 
+@router.post("/admin/verify")
+def verify_admin(req: AdminVerifyRequest):
+    if req.password.strip() != ADMIN_PASSWORD:
+        raise HTTPException(status_code=403, detail="Invalid admin password.")
+    return {"status": "authorized"}
+
+
 @router.get("/accounts")
-def list_all_accounts():
+def list_all_accounts(x_admin_password: str = Header(default="")):
+    if x_admin_password.strip() != ADMIN_PASSWORD:
+        raise HTTPException(status_code=403, detail="Admin password required to view accounts.")
+
     conn = get_db()
     rows = conn.execute(
         "SELECT id, user_id, full_name, email, sport, created_at FROM users ORDER BY id DESC"

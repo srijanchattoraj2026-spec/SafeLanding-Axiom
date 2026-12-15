@@ -25,23 +25,46 @@
     </div>
     <div class="header-badges">
       <span id="user-pill" class="privacy-badge hidden">👤 Guest</span>
-      <button id="btn-view-accounts" class="btn small">📋 Accounts DB</button>
+      <button id="btn-open-admin" class="btn small">🔐 Admin</button>
       <span id="backend-status-badge" class="backend-badge offline">● Checking API...</span>
       <span class="privacy-badge">🔒 On-Device Video</span>
     </div>
   </header>
 
   <main class="container">
-    <!-- ACCOUNTS DIRECTORY MODAL (For Judges / Admin View) -->
-    <section id="accounts-drawer" class="card glass hidden" style="margin-bottom:1.25rem;">
-      <div class="result-header" style="margin-bottom:0.75rem;">
+    <!-- PASSWORD-PROTECTED ADMIN PAGE -->
+    <section id="screen-admin" class="card glass hidden">
+      <div class="result-header" style="margin-bottom:0.9rem;">
         <div>
-          <p class="eyebrow">BACKEND SQLITE ACCOUNT REGISTRY</p>
-          <h3 style="font-size:1.15rem;">Registered Athlete & Clinician Accounts</h3>
+          <p class="eyebrow">RESTRICTED ADMINISTRATOR CONSOLE</p>
+          <h2>Team Axiom · Registered Accounts Registry</h2>
         </div>
-        <button id="btn-close-accounts" class="btn small">✕ Close</button>
+        <button id="btn-exit-admin" class="btn small">← Back to App</button>
       </div>
-      <div id="accounts-list-box" style="font-size:0.85rem;color:var(--muted);">Loading accounts...</div>
+
+      <!-- Admin Password Gate -->
+      <div id="admin-lock-box">
+        <p class="subtitle" style="margin-bottom:1rem;">
+          Enter the administrator password to decrypt and inspect all athlete and coach logins stored in the backend SQLite database.
+        </p>
+        <div class="qa-input-row" style="max-width:460px;">
+          <input type="password" id="admin-password-input" placeholder="Enter Admin Password..." style="width:100%;padding:0.78rem 0.95rem;border-radius:12px;background:var(--surface-solid);color:var(--text);border:1px solid var(--border);font-size:0.93rem;" />
+          <button id="btn-unlock-admin" class="btn primary" style="white-space:nowrap;">Unlock Admin →</button>
+        </div>
+        <p id="admin-error" class="hidden" style="color:var(--danger);font-size:0.84rem;margin-top:0.65rem;"></p>
+      </div>
+
+      <!-- Unlocked Admin Table -->
+      <div id="admin-data-box" class="hidden">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.85rem;flex-wrap:wrap;gap:0.5rem;">
+          <span id="admin-count-label" class="status-tag status-ok">0 Registered Accounts</span>
+          <div style="display:flex;gap:0.5rem;">
+            <button id="btn-refresh-admin" class="btn small">↻ Refresh</button>
+            <button id="btn-lock-admin" class="btn small">🔒 Lock Console</button>
+          </div>
+        </div>
+        <div id="accounts-list-box" style="font-size:0.86rem;color:var(--muted);overflow-x:auto;"></div>
+      </div>
     </section>
 
     <!-- SCREEN 0: ACCOUNT LOGIN / REGISTRATION -->
@@ -269,13 +292,11 @@
         <p id="advice-text"></p>
       </div>
 
-      <!-- Plain-Word Step-by-Step Corrective Exercise Library -->
       <div class="plan-box">
         <h3>🏋️ Step-by-Step Corrective Exercises (Plain-Word Guide)</h3>
         <div id="exercise-cards" style="display:grid;gap:0.85rem;margin-top:0.85rem;"></div>
       </div>
 
-      <!-- Live Gemini POST /followup Q&A -->
       <div class="qa-box">
         <h3>💬 Ask the Movement Coach (AI Follow-Up)</h3>
         <div class="qa-presets">

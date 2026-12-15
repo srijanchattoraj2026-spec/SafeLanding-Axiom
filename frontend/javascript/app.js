@@ -1,11 +1,15 @@
 const API_BASE_URL = "http://127.0.0.1:8000";
 
 const screens = {
+  admin: document.getElementById("screen-admin"),
   auth: document.getElementById("screen-auth"),
   setup: document.getElementById("screen-setup"),
   camera: document.getElementById("screen-camera"),
   results: document.getElementById("screen-results"),
 };
+
+let previousScreen = "auth";
+let unlockedAdminPassword = "";
 
 let currentUser = {
   user_id: "guest_athlete",
@@ -78,7 +82,12 @@ async function checkBackendHealth() {
 checkBackendHealth();
 
 function showScreen(name) {
-  Object.values(screens).forEach((s) => s.classList.add("hidden"));
+  Object.entries(screens).forEach(([key, el]) => {
+    if (!el.classList.contains("hidden") && key !== "admin") {
+      previousScreen = key;
+    }
+    el.classList.add("hidden");
+  });
   screens[name].classList.remove("hidden");
 }
 
@@ -90,7 +99,109 @@ function enterAppAsUser(userObj) {
   showScreen("setup");
 }
 
-// Auth Handlers
+// ==========================================
+// ADMIN PORTAL (PROTECTED BY PASSWORD)
+// ==========================================
+async function fetchAdminAccounts(pw) {
+  const errEl = document.getElementById("admin-error");
+  const lockBox = document.getElementById("admin-lock-box");
+  const dataBox = document.getElementById("admin-data-box");
+  const listBox = document.getElementById("accounts-list-box");
+  const countLabel = document.getElementById("admin-count-label");
+
+  errEl.classList.add("hidden");
+
+  try {
+    const res = await fetch(`${API_BASE_URL}/auth/accounts`, {
+      headers: { "X-Admin-Password": pw },
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.detail || "Access Denied: Invalid admin password.");
+    }
+
+    unlockedAdminPassword = pw;
+    lockBox.classList.add("hidden");
+    dataBox.classList.remove("hidden");
+    countLabel.textContent = `${data.total_accounts} Registered Account(s)`;
+
+    if (!data.accounts || data.accounts.length === 0) {
+      listBox.innerHTML = "<p>No athlete accounts registered yet.</p>";
+      return;
+    }
+
+    listBox.innerHTML = `
+      <table class="clinical-table">
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>User ID</th>
+            <th>Full Name</th>
+            <th>Email Address</th>
+            <th>Primary Sport</th>
+            <th>Registered On</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${data.accounts
+            .map(
+              (a) => `
+              <tr>
+                <td style="font-family:'JetBrains Mono',monospace;">${a.id}</td>
+                <td style="font-family:'JetBrains Mono',monospace;color:var(--cyan);">${a.user_id}</td>
+                <td><strong>${a.full_name}</strong></td>
+                <td>${a.email}</td>
+                <td>${a.sport}</td>
+                <td style="color:var(--muted);">${a.created_at.replace("T", " ").slice(0, 19)} UTC</td>
+              </tr>`
+            )
+            .join("")}
+        </tbody>
+      </table>`;
+  } catch (err) {
+    errEl.textContent = err.message;
+    errEl.classList.remove("hidden");
+  }
+}
+
+document.getElementById("btn-open-admin").addEventListener("click", () => {
+  showScreen("admin");
+  if (unlockedAdminPassword) {
+    fetchAdminAccounts(unlockedAdminPassword);
+  }
+});
+
+document.getElementById("btn-unlock-admin").addEventListener("click", () => {
+  const pw = document.getElementById("admin-password-input").value;
+  if (!pw) return;
+  fetchAdminAccounts(pw);
+});
+
+document.getElementById("admin-password-input").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    const pw = document.getElementById("admin-password-input").value;
+    if (pw) fetchAdminAccounts(pw);
+  }
+});
+
+document.getElementById("btn-refresh-admin").addEventListener("click", () => {
+  if (unlockedAdminPassword) fetchAdminAccounts(unlockedAdminPassword);
+});
+
+document.getElementById("btn-lock-admin").addEventListener("click", () => {
+  unlockedAdminPassword = "";
+  document.getElementById("admin-password-input").value = "";
+  document.getElementById("admin-data-box").classList.add("hidden");
+  document.getElementById("admin-lock-box").classList.remove("hidden");
+});
+
+document.getElementById("btn-exit-admin").addEventListener("click", () => {
+  showScreen(previousScreen || "auth");
+});
+
+// ==========================================
+// USER REGISTRATION & LOGIN
+// ==========================================
 document.getElementById("btn-register").addEventListener("click", async () => {
   const errEl = document.getElementById("auth-error");
   errEl.classList.add("hidden");
@@ -160,40 +271,9 @@ document.getElementById("btn-switch-account").addEventListener("click", () => {
   showScreen("auth");
 });
 
-// View All Registered Accounts in SQLite DB
-document.getElementById("btn-view-accounts").addEventListener("click", async () => {
-  const drawer = document.getElementById("accounts-drawer");
-  const box = document.getElementById("accounts-list-box");
-  drawer.classList.remove("hidden");
-  try {
-    const res = await fetch(`${API_BASE_URL}/auth/accounts`);
-    const data = await res.json();
-    if (!data.accounts || data.accounts.length === 0) {
-      box.innerHTML = "<p>No accounts registered yet. Create one below to see it stored in SQLite.</p>";
-      return;
-    }
-    box.innerHTML = `
-      <p style="margin-bottom:0.5rem;">Total Stored Accounts: <strong>${data.total_accounts}</strong></p>
-      <table class="clinical-table">
-        <thead><tr><th>User ID</th><th>Name</th><th>Email</th><th>Sport</th><th>Created</th></tr></thead>
-        <tbody>
-          ${data.accounts
-            .map(
-              (a) =>
-                `<tr><td style="font-family:'JetBrains Mono',monospace;">${a.user_id}</td><td><strong>${a.full_name}</strong></td><td>${a.email}</td><td>${a.sport}</td><td>${a.created_at.split("T")[0]}</td></tr>`
-            )
-            .join("")}
-        </tbody>
-      </table>`;
-  } catch (_) {
-    box.innerHTML = "<p style='color:var(--warning);'>Backend server offline — start Uvicorn to inspect stored accounts.</p>";
-  }
-});
-
-document.getElementById("btn-close-accounts").addEventListener("click", () => {
-  document.getElementById("accounts-drawer").classList.add("hidden");
-});
-
+// ==========================================
+// BIOMECHANICAL POSE ENGINE & REPORT
+// ==========================================
 function formatDuration(sec) {
   const m = String(Math.floor(sec / 60)).padStart(2, "0");
   const s = String(sec % 60).padStart(2, "0");
@@ -631,7 +711,6 @@ function populateClinicalTable(kneeAngle, asymmetry, flexionAngle, trunkLean) {
     .join("");
 }
 
-// Fetch Plain-Word Step-by-Step Exercise Guide from GET /exercises
 async function renderStepByStepExercises(movement, kneeAngle, asymmetry) {
   const container = document.getElementById("exercise-cards");
   const targetIds =
@@ -788,7 +867,6 @@ async function generateReport(useLiveMetrics) {
   showScreen("results");
 }
 
-// Call POST /followup (Person B Gemini Follow-Up Endpoint)
 async function answerCoachQuestion(question) {
   const ansEl = document.getElementById("qa-answer");
   ansEl.textContent = "Thinking...";
@@ -813,7 +891,6 @@ async function answerCoachQuestion(question) {
   }
 }
 
-// Event Listeners
 document.getElementById("btn-start-camera").addEventListener("click", startCamera);
 document.getElementById("btn-demo-mode").addEventListener("click", () => generateReport(false));
 document.getElementById("btn-capture-analysis").addEventListener("click", () => generateReport(true));
